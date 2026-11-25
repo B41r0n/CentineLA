@@ -1550,9 +1550,9 @@ div[data-testid="stHorizontalBlock"]:has(.st-key-card-hero) [data-testid="stVert
 .cl-hero{background:var(--cl-card);border:1px solid var(--cl-border);border-left:4px solid var(--c);border-radius:16px;padding:22px 24px}
 .cl-hero .title{font-size:clamp(20px,3vw,30px);font-weight:700;letter-spacing:.02em;margin:8px 0 4px}
 .cl-hero .action{color:var(--cl-muted);font-size:16px}
-.cl-gauge{position:relative;display:flex;height:10px;margin:18px 0 6px}
+.cl-gauge{position:relative;display:flex;height:10px;margin:18px 0 6px;width:100%;align-self:stretch}
 .cl-gauge .mk{position:absolute;top:-4px;width:4px;height:18px;border-radius:2px;background:#fff;transform:translateX(-50%)}
-.cl-gauge-lbl{position:relative;height:16px;font-size:11px;color:var(--cl-muted)}
+.cl-gauge-lbl{position:relative;height:16px;font-size:11px;color:var(--cl-muted);width:100%;align-self:stretch}
 .cl-gauge-lbl>span{position:absolute;transform:translateX(-50%)}
 .cl-gauge-lbl>span:first-child{transform:none}
 .cl-gauge-lbl>span:last-child{transform:translateX(-100%)}
