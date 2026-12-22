@@ -31,7 +31,7 @@
 | Fuente de datos externa | API Socrata `www.datos.gov.co` (IDEAM): datasets `hp9r-jxuu` (catálogo), `s54a-sgyg` (histórico), `ksew-j3zj` (cuasi tiempo real) | n/a | `scripts/*.py`, README §4 |
 | Persistencia | CSV en `data/` + SQLite `centinela.db` (copia de consulta) | SQLite de la librería estándar de Python | `simulate/11_actualizar_ahora.py` |
 | Despliegue | Streamlit Cloud (según README) | n/a | README §8.3, §8.4 |
-| Tarea diaria | GitHub Actions: baja datos del IDEAM, corre las pruebas y sube los CSV a los dos repos | n/a | `.github/workflows/actualizar-datos.yml` |
+| Tarea diaria | **Desactivada** en GitHub desde el 2026-12-22 (Actions → Enable workflow para reactivarla). Baja datos del IDEAM, corre las pruebas y sube los CSV a los dos repos | n/a | `.github/workflows/actualizar-datos.yml` |
 | Docker | **No hay** Dockerfile ni docker-compose | n/a | revisión del árbol |
 
 `requirements.txt` fija **todas** las versiones con `==` (incluye dependencias transitivas). `.devcontainer/` y `.vscode/` existen pero **están vacíos** (`.vscode/` además está en `.gitignore`).
@@ -260,7 +260,7 @@ Base de datos y superusuario: no aplica (sin BD servidor, sin autenticación de 
 - **Modelo sin calibrar en horas secas:** depende de la regla de lluvia seca; evaluar quitar `hora_dia`/`mes` al reentrenar (README §9, punto 11).
 - **Prototipo IoT (sketch Wokwi):** no versionado aquí; issues pendientes listados en `CENTINELA_CONTEXTO_TECNICO.md` (WiFiMulti, umbral de temperatura 28 °C, token Ubidots placeholder, config sin EEPROM).
 - **Cifras duplicadas a mano** (constantes `RECALL_*`/`PRECISION_*` en `dashboard/app.py`, README, contexto técnico): hay que actualizarlas a la vez tras cualquier reentrenamiento.
-- **`.devcontainer/` vacío**; sin Dockerfile. Las pruebas corren en GitHub solo con la tarea diaria, no en cada push.
+- **`.devcontainer/` vacío**; sin Dockerfile. Las pruebas se corren a mano: en GitHub solo las corre la tarea diaria, que está desactivada.
 - **Pendiente final de entrega** (documento de 5 pp + video), según el roadmap del contexto técnico.
 - No hay marcas `TODO`/`FIXME` en el código Python (la búsqueda solo devolvió usos de la palabra "temporal" en un sentido distinto).
 
