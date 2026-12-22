@@ -138,7 +138,7 @@ def test_lluvia_acumulada_no_suma_una_hora_de_mas(app):
 def test_datos_viejos_no_se_muestran_como_estado_actual(app):
     lectura = pd.Timestamp("2026-10-12 23:00")
     assert app._antiguedad_datos(lectura, lectura + pd.Timedelta(hours=app.HORAS_DATOS_VIGENTES)) == ""
-    assert app._antiguedad_datos(lectura, lectura + pd.Timedelta(hours=30)) == "30 horas"
+    assert app._antiguedad_datos(lectura, lectura + pd.Timedelta(hours=40)) == "40 horas"
     assert app._antiguedad_datos(lectura, pd.Timestamp("2026-12-22 10:00")) == "70 días"
 
     vigente = app._hero_html("NORMAL", 0.1, "12-oct-2026 23:00")

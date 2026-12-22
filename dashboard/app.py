@@ -85,7 +85,7 @@ ajustar_proba = _reglas.ajustar_proba
 ZONA_HORARIA = "America/Bogota"
 
 # Con una lectura más vieja que esto, el semáforo ya no describe la situación actual.
-HORAS_DATOS_VIGENTES = 24
+HORAS_DATOS_VIGENTES = 36
 COLOR_SIN_VIGENCIA = "#8b95a5"
 
 # ── tokens de diseño por estado (única fuente) ──

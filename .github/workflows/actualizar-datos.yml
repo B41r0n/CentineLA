@@ -1,0 +1,79 @@
+name: Actualizar datos del IDEAM
+
+on:
+  schedule:
+    - cron: "17 12 * * *" # 7:17 a. m. en Colombia (UTC-5); en punto GitHub se atrasa más
+  workflow_dispatch: # botón "Run workflow"
+
+permissions:
+  contents: write
+
+concurrency: actualizar-datos
+
+jobs:
+  actualizar:
+    # El archivo también llega a deploy al copiar el repo; allá no debe correr.
+    if: github.repository == 'B41r0n/CentineLA'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      - name: Instalar dependencias
+        run: pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Bajar datos y recalcular
+        env:
+          SODAPY_APP_TOKEN: ${{ secrets.SODAPY_APP_TOKEN }}
+          SODAPY_USERNAME: ${{ secrets.SODAPY_USERNAME }}
+          SODAPY_PASSWORD: ${{ secrets.SODAPY_PASSWORD }}
+        run: python simulate/11_actualizar_ahora.py
+
+      - name: Probar con los datos nuevos
+        run: |
+          python -m pytest -q tests
+          python dashboard/_check_fixes.py
+          python simulate/10_metricas_ternario.py
+
+      - name: Subir a origin
+        run: |
+          # Mismo autor que el último commit, sea quien sea quien dispare la tarea.
+          git config user.name "$(git log -1 --format=%an)"
+          git config user.email "$(git log -1 --format=%ae)"
+          git add data/processed/proxy_q_la_honda.csv data/processed/dataset_6h.csv data/processed/log_gateway_simulado.csv
+          if git diff --cached --quiet; then
+            echo "::notice::IDEAM no publicó datos nuevos"
+            exit 0
+          fi
+          ultima=$(tail -n 1 data/processed/log_gateway_simulado.csv | cut -d, -f1)
+          git commit -q -m "data: actualización diaria del IDEAM (hasta $ultima)"
+          git push origin HEAD:master
+
+      - name: Copiar a deploy
+        env:
+          DEPLOY_KEY: ${{ secrets.DEPLOY_KEY }}
+          DEPLOY_REPO: git@github.com:b41r0nn/CentineLA.git
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -z "$DEPLOY_KEY" ]; then
+            echo "::warning::Falta el secreto DEPLOY_KEY: los datos quedaron solo en origin"
+            exit 0
+          fi
+          (umask 077; printf '%s\n' "$DEPLOY_KEY" > "$RUNNER_TEMP/llave")
+          gh api meta --jq '.ssh_keys[] | "github.com " + .' > "$RUNNER_TEMP/hosts"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/llave -o IdentitiesOnly=yes -o UserKnownHostsFile=$RUNNER_TEMP/hosts"
+          git fetch -q --depth=1 "$DEPLOY_REPO" master
+          if ! git diff --quiet FETCH_HEAD HEAD -- . ':!data/processed'; then
+            echo "::error::deploy tiene código distinto a origin; hay que igualarlos a mano antes de copiar los datos"
+            exit 1
+          fi
+          if git diff --quiet FETCH_HEAD HEAD; then exit 0; fi
+          # Los repos no comparten historial: un commit con el contenido de origin sobre lo que hay en deploy.
+          nuevo=$(git commit-tree 'HEAD^{tree}' -p FETCH_HEAD -m "$(git log -1 --format=%B)")
+          git push "$DEPLOY_REPO" "$nuevo:refs/heads/master"

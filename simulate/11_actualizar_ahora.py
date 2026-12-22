@@ -21,7 +21,9 @@ Si cualquier paso falla (incluida la validación batch vs streaming de 09, que s
 con código != 0), se devuelve ok=False y proxy, dataset y log quedan como estaban.
 """
 
+import argparse
 import importlib.util
+import json
 import os
 import shutil
 import sqlite3
@@ -359,3 +361,10 @@ def actualizar_ahora(estaciones: tuple[str, ...] = ESTACIONES_DEFAULT) -> dict[s
         "ultima_lectura": ultima_lectura,
         "segundos": round(time.time() - inicio, 1),
     }
+
+
+if __name__ == "__main__":
+    argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter).parse_args()
+    resultado = actualizar_ahora()
+    print(json.dumps(resultado, ensure_ascii=False, indent=2))
+    sys.exit(0 if resultado["ok"] else 1)

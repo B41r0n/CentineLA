@@ -31,7 +31,8 @@
 | Fuente de datos externa | API Socrata `www.datos.gov.co` (IDEAM): datasets `hp9r-jxuu` (catálogo), `s54a-sgyg` (histórico), `ksew-j3zj` (cuasi tiempo real) | n/a | `scripts/*.py`, README §4 |
 | Persistencia | CSV en `data/` + SQLite `centinela.db` (copia de consulta) | SQLite de la librería estándar de Python | `simulate/11_actualizar_ahora.py` |
 | Despliegue | Streamlit Cloud (según README) | n/a | README §8.3, §8.4 |
-| Docker / CI | **No hay** Dockerfile, docker-compose ni `.github/` | n/a | revisión del árbol |
+| Tarea diaria | GitHub Actions: baja datos del IDEAM, corre las pruebas y sube los CSV a los dos repos | n/a | `.github/workflows/actualizar-datos.yml` |
+| Docker | **No hay** Dockerfile ni docker-compose | n/a | revisión del árbol |
 
 `requirements.txt` fija **todas** las versiones con `==` (incluye dependencias transitivas). `.devcontainer/` y `.vscode/` existen pero **están vacíos** (`.vscode/` además está en `.gitignore`).
 
@@ -132,9 +133,9 @@ Las únicas variables son credenciales de **Socrata** (datos.gov.co). Se requier
 
 | Variable | Obligatoria | Propósito | Dónde se lee |
 | --- | --- | --- | --- |
-| `SODAPY_APP_TOKEN` | Sí, o bien usuario+contraseña | App token de Socrata (recomendado) | `scripts/02_pull_historico.py:297`, `simulate/11_actualizar_ahora.py:285` |
-| `SODAPY_USERNAME` | Alternativa al token | Usuario Socrata | `scripts/02_pull_historico.py:295`, `simulate/11_actualizar_ahora.py:283` |
-| `SODAPY_PASSWORD` | Alternativa al token | Contraseña Socrata | `scripts/02_pull_historico.py:296`, `simulate/11_actualizar_ahora.py:284` |
+| `SODAPY_APP_TOKEN` | Sí, o bien usuario+contraseña | App token de Socrata (recomendado) | `scripts/02_pull_historico.py:297`, `simulate/11_actualizar_ahora.py:282` |
+| `SODAPY_USERNAME` | Alternativa al token | Usuario Socrata | `scripts/02_pull_historico.py:295`, `simulate/11_actualizar_ahora.py:280` |
+| `SODAPY_PASSWORD` | Alternativa al token | Contraseña Socrata | `scripts/02_pull_historico.py:296`, `simulate/11_actualizar_ahora.py:281` |
 | `WIFI_SSID`, `WIFI_PASSWORD`, `UBIDOTS_TOKEN` | No | Nodos IoT futuros; **ningún código las lee hoy** | solo `.env.example` |
 
 - `scripts/01_buscar_estaciones.py` no usa credenciales.
@@ -225,7 +226,7 @@ Base de datos y superusuario: no aplica (sin BD servidor, sin autenticación de 
 | `ValueError: Se requiere SODAPY_APP_TOKEN, o bien SODAPY_USERNAME y SODAPY_PASSWORD` al correr `02_pull_historico.py` | Falta `.env` | `cp .env.example .env` y completarlo |
 | Actualizar ahora muestra un mensaje corto de error y el botón queda en pausa 60 s | Falló algún paso (04, 06, 09, límite de 120 s por paso, o validación batch vs streaming). Se muestran mensajes sin trazas a propósito | Leer el detalle en la consola donde corre Streamlit (stderr), o correr `04`, `06` y `09` a mano: `04` fusiona con el histórico, no lo recorta. Si falla un paso, los datos anteriores se restauran |
 | `09_gateway_simulado.py` termina con código 1 y no escribe el log | La validación streaming vs batch encontró diferencias > 1e-6 | Revisar que `06` y `09` calculen las mismas 18 features; no ignorar el error |
-| Tras "dormirse" la app en Streamlit Cloud vuelve a datos viejos | Plan gratuito sin disco persistente | Pulsar Actualizar ahora. Con más de 24 h de atraso, el tablero avisa que los datos están desactualizados |
+| Tras "dormirse" la app en Streamlit Cloud vuelve a datos viejos | Plan gratuito sin disco persistente | Pulsar Actualizar ahora. Con más de 36 h de atraso, el tablero avisa que los datos están desactualizados |
 | Días en gris en el calendario de 90 días | Menos de 2 estaciones reportando ese día (no significa "sin riesgo"). Al 2026-10-12 hay 22 días grises (25-jul a 20-ago-2026) | Es un comportamiento esperado |
 | Cifras del dashboard no coinciden con las de `08` | `08` y `10` evalúan ventanas y modelos distintos; reentrenar cambia el modelo | Reproducir las cifras vigentes con `python simulate/10_metricas_ternario.py` (evalúa el modelo guardado) |
 | El CSV local de Olaya Herrera pierde lecturas del sensor 240 | Bug corregido en el commit `b10cd19` (deduplicación solo por estación+hora) | Con el código actual, deduplica por estación+sensor+timestamp. El 13-oct-2026 se volvió a descargar completo el histórico |
@@ -242,7 +243,7 @@ Base de datos y superusuario: no aplica (sin BD servidor, sin autenticación de 
 | Lint | `python -m ruff check .` |
 | Métricas vigentes del sistema | `python simulate/10_metricas_ternario.py` |
 | Variabilidad de lluvia entre estaciones | `python simulate/12_variabilidad_lluvia.py` |
-| Actualizar datos (sin dashboard) | función `actualizar_ahora()` de `simulate/11_actualizar_ahora.py` (corre 04, 06 y 09, regenera `centinela.db`) |
+| Actualizar datos (sin dashboard) | `python simulate/11_actualizar_ahora.py` (corre 04, 06 y 09, regenera `centinela.db`) |
 | Consultar la copia SQLite | `sqlite3 data/processed/centinela.db "select count(*) from lecturas;"` (requiere el cliente `sqlite3`; no está en el README) |
 
 - **Despliegue:** README indica Streamlit Cloud, con secrets cargados en la app. Procedimiento paso a paso: no documentado.
@@ -259,7 +260,7 @@ Base de datos y superusuario: no aplica (sin BD servidor, sin autenticación de 
 - **Modelo sin calibrar en horas secas:** depende de la regla de lluvia seca; evaluar quitar `hora_dia`/`mes` al reentrenar (README §9, punto 11).
 - **Prototipo IoT (sketch Wokwi):** no versionado aquí; issues pendientes listados en `CENTINELA_CONTEXTO_TECNICO.md` (WiFiMulti, umbral de temperatura 28 °C, token Ubidots placeholder, config sin EEPROM).
 - **Cifras duplicadas a mano** (constantes `RECALL_*`/`PRECISION_*` en `dashboard/app.py`, README, contexto técnico): hay que actualizarlas a la vez tras cualquier reentrenamiento.
-- **`.devcontainer/` vacío**; sin Dockerfile, sin CI, sin `.github/`.
+- **`.devcontainer/` vacío**; sin Dockerfile. Las pruebas corren en GitHub solo con la tarea diaria, no en cada push.
 - **Pendiente final de entrega** (documento de 5 pp + video), según el roadmap del contexto técnico.
 - No hay marcas `TODO`/`FIXME` en el código Python (la búsqueda solo devolvió usos de la palabra "temporal" en un sentido distinto).
 

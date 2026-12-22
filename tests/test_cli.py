@@ -14,7 +14,8 @@ SCRIPTS = [
     "scripts/01_buscar_estaciones.py", "scripts/02_pull_historico.py",
     "simulate/04_scs_cn_proxy.py", "simulate/05_validar_proxy_eventos.py", "simulate/06_etl_features.py",
     "simulate/07_entrenar_modelo_6h.py", "simulate/08_clasificador_6h.py", "simulate/09_gateway_simulado.py",
-    "simulate/10_metricas_ternario.py", "simulate/12_variabilidad_lluvia.py",
+    "simulate/10_metricas_ternario.py", "simulate/11_actualizar_ahora.py",
+    "simulate/12_variabilidad_lluvia.py",
 ]
 
 
