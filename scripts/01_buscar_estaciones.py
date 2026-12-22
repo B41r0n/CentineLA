@@ -13,6 +13,7 @@ Salida:
     ../data/raw/estaciones_candidatas.csv  — rankeadas por distancia a La Honda
 """
 
+import argparse
 import math
 from pathlib import Path
 
@@ -52,6 +53,7 @@ def normaliza(s):
 
 
 def main():
+    argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter).parse_args()
     print("Conectando a datos.gov.co (Socrata, sin app_token — puede ir lento/limitado)...")
     client = Socrata("www.datos.gov.co", None, timeout=60)
 

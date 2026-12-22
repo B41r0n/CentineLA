@@ -23,8 +23,8 @@ columnas reales para que ajustes el nombre a mano — mejor eso que asumir
 mal y traer un CSV vacío sin que te enteres.
 """
 
+import argparse
 import os
-import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -112,7 +112,6 @@ def pull_dataset(
     codigo_estacion,
     campo_codigo,
     meta_estacion=None,
-    registrar_gaps=False,
 ):
     page_size = 5000
     intentos = []
@@ -120,9 +119,7 @@ def pull_dataset(
 
     probe = client.get(dataset_id, limit=1)
     if not probe:
-        if registrar_gaps:
-            return pd.DataFrame(), rangos_fallidos
-        return pd.DataFrame()
+        return pd.DataFrame(), rangos_fallidos
 
     columnas_probe = list(probe[0].keys())
     campo_fecha = "fechaobservacion"
@@ -137,14 +134,10 @@ def pull_dataset(
             f"  ADVERTENCIA: no pude detectar un campo de fecha usable en {dataset_id}. "
             f"Columnas vistas: {columnas_probe}"
         )
-        if registrar_gaps:
-            return pd.DataFrame(), rangos_fallidos
-        return pd.DataFrame()
+        return pd.DataFrame(), rangos_fallidos
 
     def pagina_consulta(where_base):
         paginas = []
-        pagina = 0
-        total_filas = 0
         offset = 0
 
         while True:
@@ -156,9 +149,7 @@ def pull_dataset(
                 where=where_base,
             )
 
-            pagina += 1
             filas_pagina = len(resultados)
-            total_filas += filas_pagina
 
             if filas_pagina == 0:
                 break
@@ -196,26 +187,15 @@ def pull_dataset(
             print(f"  ADVERTENCIA: falló el rango {rango_txt} ({e}). Biseccionando...")
 
         mitad = inicio_dt + (fin_dt - inicio_dt) / 2
-        if mitad <= inicio_dt:
-            mitad = inicio_dt + timedelta(seconds=1)
-        if mitad >= fin_dt:
-            mitad = fin_dt - timedelta(seconds=1)
-
-        if mitad <= inicio_dt or mitad >= fin_dt:
-            print(f"  ADVERTENCIA: no pude bisecar más el rango {rango_txt}; se registra como gap.")
-            rangos_fallidos.append(rango_txt)
-            return pd.DataFrame()
 
         frames = []
         df_izq = descarga_rango_recursiva(where_base, inicio_dt, mitad, piso_dias=piso_dias)
         if not df_izq.empty:
             frames.append(df_izq)
 
-        inicio_der = mitad
-        if inicio_der <= fin_dt:
-            df_der = descarga_rango_recursiva(where_base, inicio_der, fin_dt, piso_dias=piso_dias)
-            if not df_der.empty:
-                frames.append(df_der)
+        df_der = descarga_rango_recursiva(where_base, mitad, fin_dt, piso_dias=piso_dias)
+        if not df_der.empty:
+            frames.append(df_der)
 
         df_rango = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
         print(f"  Rango {rango_txt}: {len(df_rango)} filas (vía bisección)")
@@ -268,9 +248,7 @@ def pull_dataset(
         try:
             df = descarga_completa(where)
             print(f"  Paginación por años completada: {len(df)} filas")
-            if registrar_gaps:
-                return df, rangos_fallidos
-            return df
+            return df, rangos_fallidos
         except Exception as e:
             print(f"  ADVERTENCIA: falló la descarga por años ({e}).")
             raise
@@ -279,17 +257,13 @@ def pull_dataset(
         f"  ADVERTENCIA: no se encontró una coincidencia segura para {codigo_estacion} "
         f"en {dataset_id}."
     )
-    if registrar_gaps:
-        return pd.DataFrame(), rangos_fallidos
-    return pd.DataFrame()
+    return pd.DataFrame(), rangos_fallidos
 
 
 def main():
-    if len(sys.argv) < 2:
-        print("Uso: python 02_pull_historico.py <codigo_estacion> [otro_codigo ...]")
-        sys.exit(1)
-
-    codigos = sys.argv[1:]
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("codigos", nargs="+", metavar="codigo_estacion")
+    codigos = parser.parse_args().codigos
     DOMINIO = "www.datos.gov.co"
 
     username = os.environ.get("SODAPY_USERNAME") or None
@@ -339,7 +313,6 @@ def main():
                 codigo,
                 campo_hist,
                 meta_estacion=meta,
-                registrar_gaps=True,
             )
             print(f"  Histórico: {len(df_hist)} filas")
             if not df_hist.empty:
@@ -374,7 +347,7 @@ def main():
                 )
 
         if campo_rt:
-            df_rt = pull_dataset(client, DATASET_TIEMPO_REAL, codigo, campo_rt, meta_estacion=meta)
+            df_rt, _ = pull_dataset(client, DATASET_TIEMPO_REAL, codigo, campo_rt, meta_estacion=meta)
             print(f"  Tiempo real: {len(df_rt)} filas")
             if not df_rt.empty:
                 DATA_RAW_DIR.mkdir(parents=True, exist_ok=True)

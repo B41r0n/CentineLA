@@ -20,6 +20,7 @@ Uso:
     python 09_gateway_simulado.py
 """
 
+import argparse
 import os
 import sys
 from collections import deque
@@ -78,8 +79,7 @@ def construir_base_stream(proxy_completo):
     base = base.sort_values("timestamp").drop_duplicates(subset=["timestamp"], keep="last")
     base = base.set_index("timestamp")
 
-    full_index = pd.date_range(base.index.min(), base.index.max(), freq="1h")
-    base = base.reindex(full_index)
+    base = base.asfreq("1h")
     base.index.name = "timestamp"
     return base.reset_index()
 
@@ -90,24 +90,10 @@ def _lag(serie_deque, horas):
     return serie_deque[-(horas + 1)]
 
 
-def _rolling_sum(serie_deque, horas):
-    if not serie_deque:
-        return np.nan
+def _rolling(serie_deque, horas, funcion):
+    """Aplica np.nansum / np.nanmax a las últimas `horas`; NaN si no hay ningún dato."""
     ventana = np.array(list(serie_deque)[-horas:], dtype=float)
-    valid = ~np.isnan(ventana)
-    if valid.sum() == 0:
-        return np.nan
-    return float(np.nansum(ventana))
-
-
-def _rolling_max(serie_deque, horas):
-    if not serie_deque:
-        return np.nan
-    ventana = np.array(list(serie_deque)[-horas:], dtype=float)
-    valid = ~np.isnan(ventana)
-    if valid.sum() == 0:
-        return np.nan
-    return float(np.nanmax(ventana))
+    return np.nan if np.isnan(ventana).all() else float(funcion(ventana))
 
 
 def calcular_features_streaming(base_stream):
@@ -135,12 +121,12 @@ def calcular_features_streaming(base_stream):
             "Q_lag_1h": _lag(q_hist, 1),
             "Q_lag_3h": _lag(q_hist, 3),
             "Q_lag_6h": _lag(q_hist, 6),
-            "roll_sum_3h": _rolling_sum(p_hist, 3),
-            "roll_sum_6h": _rolling_sum(p_hist, 6),
-            "roll_sum_12h": _rolling_sum(p_hist, 12),
-            "roll_sum_24h": _rolling_sum(p_hist, 24),
-            "roll_sum_48h": _rolling_sum(p_hist, 48),
-            "roll_max_6h": _rolling_max(p_hist, 6),
+            "roll_sum_3h": _rolling(p_hist, 3, np.nansum),
+            "roll_sum_6h": _rolling(p_hist, 6, np.nansum),
+            "roll_sum_12h": _rolling(p_hist, 12, np.nansum),
+            "roll_sum_24h": _rolling(p_hist, 24, np.nansum),
+            "roll_sum_48h": _rolling(p_hist, 48, np.nansum),
+            "roll_max_6h": _rolling(p_hist, 6, np.nanmax),
             "hora_dia": int(ts.hour),
             "mes": int(ts.month),
         }
@@ -205,66 +191,23 @@ def validar_alineacion_features(stream_features, dataset_batch, feature_cols):
     return True
 
 
-def _procesar_lote(modelo, feature_cols, lote_x, lote_meta, logs):
-    if not lote_x:
-        return
-
-    x_df = pd.DataFrame(lote_x, columns=feature_cols)
-    probas_modelo = modelo.predict_proba(x_df)[:, 1]
-    probas = ajustar_proba(probas_modelo, x_df["roll_sum_24h"].to_numpy())
-
-    for meta, proba_modelo, proba in zip(lote_meta, probas_modelo, probas, strict=True):
-        estado = clasificar_estado(float(proba))
-        registro = {
-            "timestamp": meta["timestamp"],
-            "P_basin": meta["P_basin"],
-            "Q_actual": meta["Q_actual"],
-            "Q_lag_1h": meta["Q_lag_1h"],
-            "roll_sum_24h": meta["roll_sum_24h"],
-            "hora_dia": meta["hora_dia"],
-            "mes": meta["mes"],
-            "proba_modelo": float(proba_modelo),
-            "proba_alerta": float(proba),
-            "estado": estado,
-        }
-        logs.append(registro)
-
-
 def simular_gateway(stream_features, modelo, feature_cols):
-    logs = []
-    lote_x = []
-    lote_meta = []
-    batch_size = 2048
+    """Aplica modelo y reglas a cada hora con todas sus features (vacío si no hay ninguna)."""
+    completas = stream_features.dropna(subset=feature_cols)
+    if completas.empty:
+        return pd.DataFrame()
 
-    for row in stream_features.itertuples(index=False):
-        x = np.array([getattr(row, c) for c in feature_cols], dtype=float)
-        if np.isnan(x).any():
-            continue
-
-        lote_x.append(x)
-        lote_meta.append(
-            {
-                "timestamp": row.timestamp,
-                "P_basin": float(row.P_basin),
-                "Q_actual": float(row.Q_actual),
-                "Q_lag_1h": float(row.Q_lag_1h),
-                "roll_sum_24h": float(row.roll_sum_24h),
-                "hora_dia": int(row.hora_dia),
-                "mes": int(row.mes),
-            }
-        )
-
-        if len(lote_x) >= batch_size:
-            _procesar_lote(modelo, feature_cols, lote_x, lote_meta, logs)
-            lote_x = []
-            lote_meta = []
-
-    _procesar_lote(modelo, feature_cols, lote_x, lote_meta, logs)
-
-    return pd.DataFrame(logs)
+    log = completas[
+        ["timestamp", "P_basin", "Q_actual", "Q_lag_1h", "roll_sum_24h", "hora_dia", "mes"]
+    ].reset_index(drop=True)
+    log["proba_modelo"] = modelo.predict_proba(completas[feature_cols])[:, 1]
+    log["proba_alerta"] = ajustar_proba(log["proba_modelo"], log["roll_sum_24h"])
+    log["estado"] = log["proba_alerta"].map(clasificar_estado)
+    return log
 
 
 def main():
+    argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter).parse_args()
     print("=== PASO 1 - Cargar entradas ===")
     proxy, dataset, modelo = cargar_entradas()
     feature_cols = [

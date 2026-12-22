@@ -18,6 +18,7 @@ Uso:
     python 07_entrenar_modelo_6h.py
 """
 
+import argparse
 import os
 from pathlib import Path
 
@@ -231,6 +232,7 @@ def analizar_importancias(modelo, feature_cols):
 
 
 def main():
+    argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter).parse_args()
     print("=== PASO 1 - Preparar ===")
     df, proxy = cargar_datos()
     feature_cols, train, test, x_train, y_train, x_test, y_test = preparar_xy_split(df)

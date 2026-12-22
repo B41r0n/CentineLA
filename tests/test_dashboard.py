@@ -128,3 +128,22 @@ def test_mapa_ilustrativo_y_leyenda(app):
     app._mapa_estatico(app.ANCLAS, nodos, "ALERTA")
     html = app._leyenda_mapa_html("ALERTA")
     assert "Nodo de monitoreo ilustrativo" in html and "Recorrido de la quebrada" in html
+
+
+def test_lluvia_acumulada_no_suma_una_hora_de_mas(app):
+    proxy = pd.DataFrame({"timestamp": pd.date_range("2026-01-01", periods=1000, freq="1h"), "P_basin": 1.0})
+    assert app._lluvia_acumulada(proxy)[:3] == (24.0, 168.0, 720.0)
+
+
+def test_datos_viejos_no_se_muestran_como_estado_actual(app):
+    lectura = pd.Timestamp("2026-10-12 23:00")
+    assert app._antiguedad_datos(lectura, lectura + pd.Timedelta(hours=app.HORAS_DATOS_VIGENTES)) == ""
+    assert app._antiguedad_datos(lectura, lectura + pd.Timedelta(hours=30)) == "30 horas"
+    assert app._antiguedad_datos(lectura, pd.Timestamp("2026-12-22 10:00")) == "70 días"
+
+    vigente = app._hero_html("NORMAL", 0.1, "12-oct-2026 23:00")
+    viejo = app._hero_html("NORMAL", 0.1, "12-oct-2026 23:00", "70 días")
+    assert "SIN ALERTA" in vigente and "Monitoreo activo" in vigente
+    assert "DATOS DESACTUALIZADOS" in viejo and "hace 70 días" in viejo
+    assert "SIN ALERTA" not in viejo and "Monitoreo activo" not in viejo
+    assert app.ESTADO_UI["NORMAL"]["color"] not in viejo

@@ -270,7 +270,7 @@ Techo real de recall aislado: ~0.82. Limitación mitigada por fusión multi-fuen
 - Reentrenar con `08` hoy no reproduce exactamente `clf_6h.joblib` (01-oct-2026) porque el dataset cambió un poco; si se reentrena, hay que correr `09` y `10` y actualizar las cifras del dashboard, README y este documento.
 - Ventana de test real (2025-07-06 → 2026-07-09): 693 alertas en 7883 filas (8.8%), consistente con barrido de umbrales (~680 esperado para umbral 0.20) **(corrida previa, al 13-sep-2026)**.
 - Ventana de test actual (2025-07-06 → 2026-09-30): 9,056 filas, 417 positivos (label_6h=1).
-- Implementación: micro-lotes de 2048 filas con `n_jobs=1` en inferencia para evitar overhead de threading.
+- Implementación: una sola llamada a `predict_proba` con `n_jobs=1` para evitar overhead de threading.
 
 ## Lecciones técnicas — Fase 2
 

@@ -115,6 +115,7 @@ CentineLA/
 │   ├── 10_metricas_ternario.py             # Recall/precisión de los umbrales 0.30 / 0.70 (fuente de las métricas del dashboard)
 │   ├── 11_actualizar_ahora.py              # Actualización en vivo desde IDEAM (botón "Actualizar ahora")
 │   ├── 12_variabilidad_lluvia.py           # Diferencias de lluvia entre estaciones IDEAM (argumento del pluviómetro local, §10.1)
+│   ├── dataset_6h.py                       # Carga, ventana de evaluación y etiqueta de dataset_6h.csv (única fuente para 08 y 10)
 │   ├── reglas_alerta.py                    # Umbrales 0.30/0.70 y regla de lluvia seca (única fuente para dashboard, 09 y 10)
 │   └── models/                             # Trackeado para deploy
 │       └── clf_6h.joblib
@@ -125,7 +126,9 @@ CentineLA/
 │
 └── tests/                                  # Pruebas automáticas (pytest)
     ├── test_append_dedup.py                # Deduplicación de la actualización en vivo
-    ├── test_dashboard.py                   # Umbrales, calendario y simulador
+    ├── test_cli.py                         # --help no ejecuta los scripts
+    ├── test_dashboard.py                   # Umbrales, calendario, simulador y vigencia de los datos
+    ├── test_historico_proxy.py             # Actualizar o regenerar el proxy no pierde histórico
     └── test_reglas_alerta.py               # Regla de lluvia seca y módulo compartido de umbrales
 ```
 
@@ -290,24 +293,21 @@ return round(cn, 1)   # 0.40*70 + 0.30*92 + 0.30*85 = 81.1
    * Acumula 24 h: `p_acc_24h = p_basin.rolling(window=24, min_periods=1).sum()`.
    * Enmascara la acumulación si hay menos de 12 horas válidas en la ventana.
    * Calcula `S = (25400 / CN) - 254` e `Ia = 0.2 * S`.
-   * Aplica:
+   * Aplica `q_scs()` (en `cuenca_la_honda_params.py`, la misma que usa el simulador del dashboard):
 
 ```python
-q.loc[no_luvia] = 0.0
-q.loc[lluvia] = (exceso**2) / (exceso + s)
+exceso = np.maximum(p_acc_24h - IA_MM, 0.0)
+return exceso**2 / (exceso + S_MM)
 ```
 
-5. **Paso 4 — Guarda** `data/processed/proxy_q_la_honda.csv`.
+5. **Paso 4 — Guarda** `data/processed/proxy_q_la_honda.csv`. Si ya existía, se fusiona con él (`fusionar_con_historico()`) antes de calcular el SCS-CN; para reconstruirlo desde cero, borra antes el CSV.
 6. **Verificación obligatoria:** imprime cobertura, % NaN, % Q=0, mínimo, máximo, media y un chequeo del hueco de Metromedellín (2019-02-18 16:00 → 2019-07-26 11:00).
 
 **Entrada:**
 
 ```python
-HISTORICO_FILES = [
-    DATA_RAW_DIR / "historico_0027015290.csv",
-    DATA_RAW_DIR / "historico_0027015310.csv",
-    DATA_RAW_DIR / "historico_0027015330.csv",
-]
+# historico_0027015290.csv, historico_0027015310.csv y historico_0027015330.csv
+HISTORICO_FILES = [DATA_RAW_DIR / nombre for nombre in STATION_META]
 ```
 
 **Salida:** `data/processed/proxy_q_la_honda.csv`.
@@ -577,7 +577,7 @@ RandomForestClassifier(
 * Positivos train: 3 138 (8.89 %).
 * Positivos test: 417 (4.60 %).
 
-> `08_clasificador_6h.py` y `10_metricas_ternario.py` evalúan la misma ventana congelada (`FECHA_CORTE_EVALUACION = "2026-09-30 23:00"`, una prueba lo verifica); el entrenamiento no depende de esa fecha.
+> `08_clasificador_6h.py` y `10_metricas_ternario.py` evalúan la misma ventana congelada (`FECHA_CORTE_EVALUACION = "2026-09-30 23:00"` en `simulate/dataset_6h.py`, una prueba lo verifica); el entrenamiento no depende de esa fecha.
 >
 > La corrida original del 27-jul-2026 tenía `n test = 7 753` con 366 positivos (4.72 %); el reporte y el barrido de abajo son de esa corrida.
 
@@ -683,7 +683,7 @@ No se usó SMOTENC ni ninguna técnica SMOTE. El balanceo se hace únicamente co
 ### Qué valida exactamente
 
 1. **Motor de features en streaming:** calcula las mismas 18 features que `06_etl_features.py`, pero usando `collections.deque(maxlen=72)` en lugar de vectores de pandas.
-2. **Sin fuga de datos:** las funciones `_lag()` y `_rolling_sum()` solo miran hacia atrás en el tiempo.
+2. **Sin fuga de datos:** las funciones `_lag()` y `_rolling()` solo miran hacia atrás en el tiempo.
 3. **Alineación batch vs streaming:** compara 500 timestamps aleatorios del `dataset_6h.csv` contra los valores calculados en streaming; tolerancia:
 
 ```python
@@ -692,7 +692,7 @@ N_VALIDACION_TS = 500
 ```
 
    Si la validación falla, el script **termina con código de salida 1 sin escribir el log**, para que `11_actualizar_ahora.py` reporte el error en vez de mostrar datos viejos como nuevos.
-4. **Inferencia por micro-lotes:** procesa features en lotes de 2048 y predice con `n_jobs=1` para evitar overhead de threading.
+4. **Inferencia:** predice todas las horas con features completas en una sola llamada, con `n_jobs=1` para evitar overhead de threading.
 5. **Estados (gateway y dashboard):** importados de `simulate/reglas_alerta.py`: `UMBRAL_PRECAUCION = 0.30` y `UMBRAL_ALERTA = 0.70`, con criterio `proba >= umbral`: NORMAL `< 0.30`, PRECAUCIÓN `[0.30, 0.70)`, ALERTA `≥ 0.70`. Antes de clasificar se aplica la regla de lluvia seca (§5.2). El log guarda la probabilidad del modelo (`proba_modelo`) y la final (`proba_alerta`); el dashboard vuelve a aplicar la regla (es idempotente) y recalcula el estado al cargar. (Versiones anteriores del gateway usaban un umbral binario de 0.20 y la etiqueta `ALERTA_6H`.)
 
 ### Metodología
@@ -987,11 +987,11 @@ El botón de la barra lateral ejecuta `actualizar_ahora()` de `simulate/11_actua
 
 1. Para Metromedellín y Olaya Herrera (Pajarito está suspendida) consulta en `s54a-sgyg` solo el rango desde la última lectura guardada hasta ahora, en hora de Colombia. Si `data/raw/` no existe (caso Streamlit Cloud, donde no se versiona), parte del último timestamp del proxy menos 72 h.
 2. Agrega las lecturas al CSV crudo sin duplicar por estación + sensor + timestamp.
-3. Corre `04` → `06` → `09`, fusionando el proxy nuevo con el anterior para no perder el histórico. Cada paso tiene un límite de 120 s.
+3. Corre `04` → `06` → `09`. `04` fusiona hora por hora con el proxy anterior: gana la fila con más estaciones, así no se pierde el histórico y una estación atrasada recupera sus horas. Cada paso tiene un límite de 120 s.
 4. Regenera `data/processed/centinela.db` (tabla `lecturas`), una copia SQLite del log para consultas externas. **El dashboard no la lee**: lee los CSV. Si la base no existe, el dashboard la crea al iniciar; importar `11` no tiene efectos secundarios.
 5. Muestra "N lecturas nuevas" o "Sin datos nuevos", la última lectura por estación y recuerda que el tablero usa la última hora con al menos 2 estaciones.
 
-Si cualquier paso falla (incluida la validación batch vs streaming del gateway), se muestra un mensaje corto sin trazas, se conservan los datos anteriores y el botón queda en pausa 60 s; tras una actualización exitosa, la pausa es de 10 min. En el plan gratuito de Streamlit Cloud no hay disco persistente: al "despertar", la app vuelve a los CSV del repositorio.
+Si cualquier paso falla (incluida la validación batch vs streaming del gateway), se muestra un mensaje corto sin trazas, proxy, dataset y log se restauran como estaban y el botón queda en pausa 60 s; tras una actualización exitosa, la pausa es de 10 min. En el plan gratuito de Streamlit Cloud no hay disco persistente: al "despertar", la app vuelve a los CSV del repositorio.
 
 ### 8.5 Seguridad y rotación de credenciales
 
@@ -1017,7 +1017,7 @@ Solo se incluyen limitaciones confirmadas por el código o los datos:
 10. **Prototipo IoT base documentado solo como referencia.** Los issues del sketch Wokwi (credenciales WiFi expuestas, `WiFiMulti`, umbral de temperatura) no se han resuelto en este repo.
 11. **El modelo, por sí solo, da avisos en horas sin lluvia; lo corrige una regla, no el modelo.** La hora del día y el mes pesan en el clasificador (~4.5 % y ~3.5 % de importancia), y en algunas combinaciones da PRECAUCIÓN o ALERTA con 0 mm en 24 h (233 avisos en el histórico, ninguno acertado en la ventana de prueba). La regla de lluvia seca (§5.2) los anula sin perder detecciones en 0.30/0.70, pero el modelo sigue sin estar calibrado en esas horas: si se reentrena, conviene evaluar quitar `hora_dia`/`mes` o regularizar los árboles, y revisar si la regla sigue siendo necesaria.
 12. **Huecos de datos.** Solo se infiere cuando hay al menos 2 estaciones y las 18 features completas; si no, no hay lectura. Justo después de un hueco, los acumulados (hasta 48 h) se calculan con las horas disponibles, así que pueden subestimar la lluvia real; el ETL y el gateway lo hacen igual, así que es coherente con el entrenamiento. El calendario muestra esos días en gris (22 días entre el 25-jul y el 20-ago-2026).
-13. **Los datos pueden quedar atrasados.** El tablero muestra la última lectura disponible con su fecha ("Datos al …"), pero no alerta por sí solo si esa fecha es vieja; en el plan gratuito, tras "dormirse", vuelve a los CSV del repositorio hasta que alguien pulse **Actualizar ahora**.
+13. **Los datos pueden quedar atrasados.** Si la última lectura tiene más de 24 h (`HORAS_DATOS_VIGENTES`), el tablero lo avisa y deja de mostrar el semáforo como estado actual, pero no se actualiza solo; en el plan gratuito, tras "dormirse", vuelve a los CSV del repositorio hasta que alguien pulse **Actualizar ahora**.
 
 ---
 

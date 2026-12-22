@@ -13,11 +13,13 @@ Uso:
     python 08_clasificador_6h.py
 """
 
+import argparse
 import os
 from pathlib import Path
 
 import joblib
 import pandas as pd
+from dataset_6h import DATASET_PATH, cargar_datos, preparar_datos
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import (
     accuracy_score,
@@ -28,53 +30,9 @@ from sklearn.metrics import (
 )
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-DATA_PROCESSED_DIR = BASE_DIR / "data" / "processed"
 SIMULATE_MODELS_DIR = BASE_DIR / "simulate" / "models"
 
-DATASET_PATH = DATA_PROCESSED_DIR / "dataset_6h.csv"
 MODEL_PATH = SIMULATE_MODELS_DIR / "clf_6h.joblib"
-
-TARGET_COL = "target_6h"
-SPLIT_COL = "split"
-TIMESTAMP_COL = "timestamp"
-
-# Misma ventana de evaluación congelada que 10_metricas_ternario.py (deben coincidir).
-# No afecta al entrenamiento: el train termina en 2025-07-06 16:00.
-FECHA_CORTE_EVALUACION = "2026-09-30 23:00"
-
-
-def cargar_datos():
-    if not DATASET_PATH.exists():
-        raise FileNotFoundError(f"No existe el archivo esperado: {DATASET_PATH}")
-
-    df = pd.read_csv(DATASET_PATH, parse_dates=[TIMESTAMP_COL])
-    df = df.sort_values(TIMESTAMP_COL).reset_index(drop=True)
-    return df[df[TIMESTAMP_COL] <= pd.Timestamp(FECHA_CORTE_EVALUACION)].reset_index(drop=True)
-
-
-def preparar_datos(df):
-    feature_cols = [
-        col
-        for col in df.columns
-        if col not in {TIMESTAMP_COL, TARGET_COL, SPLIT_COL}
-    ]
-
-    train = df[df[SPLIT_COL] == "train"].copy()
-    test = df[df[SPLIT_COL] == "test"].copy()
-
-    if train.empty or test.empty:
-        raise ValueError("Split invalido: train o test quedo vacio")
-
-    p90 = float(train[TARGET_COL].quantile(0.90))
-    train["label_6h"] = (train[TARGET_COL] > p90).astype(int)
-    test["label_6h"] = (test[TARGET_COL] > p90).astype(int)
-
-    x_train = train[feature_cols]
-    y_train = train["label_6h"]
-    x_test = test[feature_cols]
-    y_test = test["label_6h"]
-
-    return feature_cols, p90, train, test, x_train, y_train, x_test, y_test
 
 
 def imprimir_baseline_siempre_negativo(y_true):
@@ -103,11 +61,6 @@ def imprimir_matriz_confusion(y_true, y_pred):
     )
     print("\n=== Matriz de confusion ===")
     print(tabla.to_string())
-
-
-def imprimir_reporte_clasificacion(y_true, y_pred):
-    print("\n=== classification_report ===")
-    print(classification_report(y_true, y_pred, digits=6, zero_division=0))
 
 
 def analizar_importancias(modelo, feature_cols):
@@ -176,6 +129,7 @@ def barrer_umbrales(proba_test, y_true, umbrales):
 
 
 def main():
+    argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter).parse_args()
     print("=== PASO 1 - Preparar target binario ===")
     df = cargar_datos()
     feature_cols, p90, train, test, x_train, y_train, x_test, y_test = preparar_datos(df)

@@ -16,6 +16,7 @@ Uso:
     python 06_etl_features.py
 """
 
+import argparse
 import os
 from pathlib import Path
 
@@ -166,8 +167,7 @@ def construir_base_horaria(df):
     base = base.drop_duplicates(subset=["timestamp"], keep="last")
     base = base.sort_values("timestamp").set_index("timestamp")
 
-    full_index = pd.date_range(base.index.min(), base.index.max(), freq="1h")
-    base = base.reindex(full_index)
+    base = base.asfreq("1h")
     base.index.name = "timestamp"
 
     return base
@@ -321,7 +321,6 @@ def verificar_archivo_guardado(path, target_col):
 
 def procesar_horizonte(base_horaria, horizonte_horas):
     print(f"\n=== PASO 2-5 - Horizonte {horizonte_horas}h ===")
-    target_col = f"target_{horizonte_horas}h"
     dataset, target_col = armar_dataset(base_horaria, horizonte_horas)
 
     if dataset.empty:
@@ -351,6 +350,7 @@ def verificar_dataset_6h(df):
 
 
 def main():
+    argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter).parse_args()
     proxy = cargar_proxy()
     diagnosticar_disponibilidad_pre_filtro(proxy)
     filas_calidad, _filas_baja = filtrar_calidad(proxy)

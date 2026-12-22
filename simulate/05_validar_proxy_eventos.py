@@ -14,6 +14,7 @@ Salida:
     ../data/processed/proxy_q_la_honda_eventos.png
 """
 
+import argparse
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -117,6 +118,7 @@ def graficar(df, eventos):
 
 
 def main():
+    argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter).parse_args()
     df = cargar_proxy()
     print(f"Archivo cargado: {PROXY_PATH}")
     print(f"len(df): {len(df)}")

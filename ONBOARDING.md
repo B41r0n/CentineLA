@@ -6,10 +6,10 @@
 
 **CentineLA** es un sistema de alerta temprana de crecientes súbitas para la **Quebrada La Honda** (Comuna 4 Aranjuez, Medellín). Hoy implementa la línea de datos **IDEAM (datos.gov.co) → proxy hidrológico SCS-CN → modelo de ML (RandomForest) → gateway simulado → dashboard Streamlit**. La capa física (LoRa, sensores, cámaras, gateway RPi4) **no está implementada**; solo hay un diseño propuesto (README §10).
 
-- **Autoría y origen:** proyecto individual de Bairon Nicolás Calle Rivera (ITM, Territorio INN 2026, Reto #7). **No es un proyecto de REDIHOS**: está en la carpeta del workspace pero el índice de `Vscode/CLAUDE.md` lo marca como "sin documentar todavía". Quién lo mantiene dentro de REDIHOS: no documentado (ver Preguntas abiertas).
+- **Autoría y origen:** proyecto individual de Bairon Nicolás Calle Rivera (ITM, Territorio INN 2026, Reto #7).
 - **Usuarios previstos:** vista pública (comunidad) y vista operador/JAC (Junta de Acción Comunal) dentro del dashboard.
 - **Estado:** prototipo funcional. Último commit: `4dc7425` (2026-10-19, "docs: fix typo in RandomForestClassifier section header in README"), rama `master`. Datos hasta 2026-10-12. Árbol de trabajo limpio al momento de redactar.
-- **Producción:** el README menciona despliegue en **Streamlit Cloud** (plan gratuito, sin disco persistente) pero **no da la URL**. No hay despliegue en el servidor `192.168.1.250` documentado.
+- **Producción:** el README menciona despliegue en **Streamlit Cloud** (plan gratuito, sin disco persistente). La URL está en `dashboard/app.py` (`_GUIA_PROD_URL`).
 - **Licencia:** AGPL-3.0 (antes MIT hasta el commit `c5fc5a2`).
 - **Documentos clave:** `README.md` (1256 líneas, la referencia completa) y `CENTINELA_CONTEXTO_TECNICO.md` (contexto para asistentes de código, decisiones y lecciones). No hay `CLAUDE.md`/`AGENTS.md`/`docs/` propios del proyecto.
 
@@ -17,7 +17,7 @@
 
 | Componente | Tecnología | Versión | Fuente |
 | --- | --- | --- | --- |
-| Lenguaje | Python | >= 3.12 (el README dice que se prueba con 3.14; en esta máquina `python --version` da 3.12.10) | README §8.1, `ruff.toml` (`target-version = "py312"`) |
+| Lenguaje | Python | >= 3.12 (el README dice que se prueba con 3.14) | README §8.1, `ruff.toml` (`target-version = "py312"`) |
 | Dashboard | Streamlit | 1.59.1 | `requirements.txt` |
 | Mapa | folium / streamlit-folium | 0.20.0 / 0.27.2 | `requirements.txt` |
 | Gráficos | plotly / matplotlib / altair | 6.9.0 / 3.11.0 / 6.2.2 | `requirements.txt` |
@@ -67,7 +67,7 @@ CentineLA/
 ├── dashboard/
 │   ├── app.py                     # Aplicación Streamlit (vistas pública y operador)
 │   └── _check_fixes.py            # Verificación del dashboard y simulador
-├── tests/                         # test_append_dedup, test_dashboard, test_reglas_alerta
+├── tests/                         # test_append_dedup, test_cli, test_dashboard, test_historico_proxy, test_reglas_alerta
 └── data/
     ├── raw/                       # CSV crudos (ignorados por git)
     └── processed/                 # proxy, datasets, log del gateway (parcialmente versionados)
@@ -107,7 +107,6 @@ Puntos de diseño importantes:
 - **Split cronológico fijo** (nunca aleatorio): train hasta 2025-07-06 16:00, evaluación congelada al 2026-09-30 23:00.
 - **El gateway simulado valida** que sus features en streaming coincidan con las del batch (500 timestamps, ε=1e-6); si falla, sale con código 1 sin escribir el log.
 - **El dashboard lee CSV, no SQLite.** `centinela.db` es una copia para consultas externas.
-- **Dependencias con otros proyectos del workspace o con `192.168.1.250`:** ninguna documentada.
 
 ## 4. Bases de datos
 
@@ -139,9 +138,8 @@ Las únicas variables son credenciales de **Socrata** (datos.gov.co). Se requier
 | `WIFI_SSID`, `WIFI_PASSWORD`, `UBIDOTS_TOKEN` | No | Nodos IoT futuros; **ningún código las lee hoy** | solo `.env.example` |
 
 - `scripts/01_buscar_estaciones.py` no usa credenciales.
-- `scripts/02_pull_historico.py` llama a `load_dotenv()` (línea 35). **Ni `dashboard/app.py` ni `simulate/11_actualizar_ahora.py` llaman a `load_dotenv()`** (verificado con búsqueda en el código). El dashboard copia `SODAPY_APP_TOKEN`, `SODAPY_USERNAME` y `SODAPY_PASSWORD` desde `st.secrets` a variables de entorno (`dashboard/app.py:1646-1651`). Ver §7: en local, el botón "Actualizar ahora" necesita las variables exportadas en el shell o `.streamlit/secrets.toml`.
-- `.streamlit/secrets.toml` **no existe** en este equipo (está en `.gitignore`). Lo que hay en `.streamlit/` es solo `config.toml` (tema).
-- El `.env` local de esta máquina define `SODAPY_USERNAME` y `SODAPY_PASSWORD` (valores no copiados aquí); no define `SODAPY_APP_TOKEN`.
+- `.env` sirve tanto para `02` como para el dashboard en local: `11` importa `02`, que llama a `load_dotenv()`. En Streamlit Cloud, el dashboard copia `SODAPY_APP_TOKEN`, `SODAPY_USERNAME` y `SODAPY_PASSWORD` desde `st.secrets` a variables de entorno. Si en `.env` queda `SODAPY_APP_TOKEN=` vacío, tapa el valor de los secrets.
+- `.streamlit/secrets.toml` está en `.gitignore`; en el repo solo va `config.toml` (tema).
 
 Ejemplo de `.env` (valores ficticios):
 
@@ -190,7 +188,7 @@ Rama principal: `master`.
    pip install -r requirements.txt
    pip install -r requirements-dev.txt   # solo para pruebas y lint
    ```
-5. **Variables:** `cp .env.example .env` (PowerShell: `Copy-Item .env.example .env`) y completar `SODAPY_APP_TOKEN` (o usuario y contraseña). Para que el botón **Actualizar ahora** funcione en local, ver §7.
+5. **Variables:** `cp .env.example .env` (PowerShell: `Copy-Item .env.example .env`) y completar `SODAPY_APP_TOKEN` (o usuario y contraseña). También lo usa el botón **Actualizar ahora** en local.
 6. **Arrancar el dashboard:**
    ```bash
    streamlit run dashboard/app.py
@@ -223,11 +221,11 @@ Base de datos y superusuario: no aplica (sin BD servidor, sin autenticación de 
 
 | Síntoma | Causa probable | Solución |
 | --- | --- | --- |
-| "Falta SODAPY_APP_TOKEN en los secrets" al pulsar Actualizar ahora | No hay token ni usuario+contraseña en el entorno. El dashboard solo lee `st.secrets`, no `.env` (no llama a `load_dotenv()`) | Crear `.streamlit/secrets.toml` con `SODAPY_APP_TOKEN`, o exportar la variable en el shell antes de `streamlit run`. En Streamlit Cloud, cargarla en los secrets de la app |
+| "Falta SODAPY_APP_TOKEN en los secrets" al pulsar Actualizar ahora | No hay token ni usuario+contraseña en el entorno, o `SODAPY_APP_TOKEN=` está vacío en `.env` | En local, completar `.env`. En Streamlit Cloud, cargar el token en los secrets de la app |
 | `ValueError: Se requiere SODAPY_APP_TOKEN, o bien SODAPY_USERNAME y SODAPY_PASSWORD` al correr `02_pull_historico.py` | Falta `.env` | `cp .env.example .env` y completarlo |
-| Actualizar ahora muestra un mensaje corto de error y el botón queda en pausa 60 s | Falló algún paso (04, 06, 09, límite de 120 s por paso, o validación batch vs streaming). Se muestran mensajes sin trazas a propósito | Correr los scripts a mano para ver la traza. Los datos anteriores se conservan |
+| Actualizar ahora muestra un mensaje corto de error y el botón queda en pausa 60 s | Falló algún paso (04, 06, 09, límite de 120 s por paso, o validación batch vs streaming). Se muestran mensajes sin trazas a propósito | Leer el detalle en la consola donde corre Streamlit (stderr), o correr `04`, `06` y `09` a mano: `04` fusiona con el histórico, no lo recorta. Si falla un paso, los datos anteriores se restauran |
 | `09_gateway_simulado.py` termina con código 1 y no escribe el log | La validación streaming vs batch encontró diferencias > 1e-6 | Revisar que `06` y `09` calculen las mismas 18 features; no ignorar el error |
-| Tras "dormirse" la app en Streamlit Cloud vuelve a datos viejos | Plan gratuito sin disco persistente | Pulsar Actualizar ahora. El tablero no alerta por sí solo que los datos están atrasados |
+| Tras "dormirse" la app en Streamlit Cloud vuelve a datos viejos | Plan gratuito sin disco persistente | Pulsar Actualizar ahora. Con más de 24 h de atraso, el tablero avisa que los datos están desactualizados |
 | Días en gris en el calendario de 90 días | Menos de 2 estaciones reportando ese día (no significa "sin riesgo"). Al 2026-10-12 hay 22 días grises (25-jul a 20-ago-2026) | Es un comportamiento esperado |
 | Cifras del dashboard no coinciden con las de `08` | `08` y `10` evalúan ventanas y modelos distintos; reentrenar cambia el modelo | Reproducir las cifras vigentes con `python simulate/10_metricas_ternario.py` (evalúa el modelo guardado) |
 | El CSV local de Olaya Herrera pierde lecturas del sensor 240 | Bug corregido en el commit `b10cd19` (deduplicación solo por estación+hora) | Con el código actual, deduplica por estación+sensor+timestamp. El 13-oct-2026 se volvió a descargar completo el histórico |
@@ -259,23 +257,17 @@ Base de datos y superusuario: no aplica (sin BD servidor, sin autenticación de 
 - **Proxy regional:** las estaciones están a 5.7-6.7 km de la cuenca; las métricas se miden contra el proxy, no contra crecientes observadas.
 - **Recall aislado del clasificador no supera ~0.82**; el diseño asume fusión multi-sensor.
 - **Modelo sin calibrar en horas secas:** depende de la regla de lluvia seca; evaluar quitar `hora_dia`/`mes` al reentrenar (README §9, punto 11).
-- **Datos atrasados sin aviso** en el tablero (README §9, punto 13).
 - **Prototipo IoT (sketch Wokwi):** no versionado aquí; issues pendientes listados en `CENTINELA_CONTEXTO_TECNICO.md` (WiFiMulti, umbral de temperatura 28 °C, token Ubidots placeholder, config sin EEPROM).
 - **Cifras duplicadas a mano** (constantes `RECALL_*`/`PRECISION_*` en `dashboard/app.py`, README, contexto técnico): hay que actualizarlas a la vez tras cualquier reentrenamiento.
-- **Credenciales históricas:** el contexto técnico indica que el historial git se reescribió para quitar credenciales y que las expuestas deben considerarse comprometidas y rotarse. No se puede confirmar desde el repo que se hayan rotado.
 - **`.devcontainer/` vacío**; sin Dockerfile, sin CI, sin `.github/`.
-- **Archivo suelto:** `simulate/models/clf_6h_baseline_20260913.joblib` (~43 MB) existe en este equipo aunque el commit `c5fc5a2` dice haber quitado el modelo baseline (está en `.gitignore`).
 - **Pendiente final de entrega** (documento de 5 pp + video), según el roadmap del contexto técnico.
 - No hay marcas `TODO`/`FIXME` en el código Python (la búsqueda solo devolvió usos de la palabra "temporal" en un sentido distinto).
 
 ## Preguntas abiertas
 
-- **Responsable en REDIHOS:** ¿quién mantiene este proyecto dentro de REDIHOS y con qué fin? El README lo presenta como proyecto académico individual (ITM).
 - **Dos remotos:** `origin` (`B41r0n/CentineLA`) y `deploy` (`b41r0nn/CentineLA`) tienen usuarios con grafía distinta y ambos tienen `master`. Verificado con `git remote update`: `origin/master` = `master` local (`4dc7425`); `deploy/master` = `ad74d71` y **no está sincronizado**: sin ancestro común con la local (historial reescrito) y con commits posteriores (p. ej. "ancho del medidor del simulador", "devuelve la nota de las cifras de la cédula"). ¿Cuál es el remoto oficial y cuál alimenta el despliegue? Sin respuesta.
-- **URL y cuenta de Streamlit Cloud:** no documentadas.
-- **Si el despliegue corre en `192.168.1.250`** o solo en Streamlit Cloud: no documentado.
+- **Cuenta de Streamlit Cloud:** no documentada.
 - **Puerto local del dashboard:** confirmado que no se fija en el proyecto (`.streamlit/config.toml` sin `[server]`); aplica el predeterminado de Streamlit, 8501.
-- **Versión de Python en uso:** el README dice que se prueba con 3.14, pero `requirements.txt` solo exige 3.12+ y esta máquina tiene 3.12.10. No se probó la instalación en limpio.
-- **Rotación de credenciales Socrata** tras la reescritura del historial: sin confirmar. Además, el `.env` local usa usuario+contraseña, no app token.
+- **Versión de Python en uso:** el README dice que se prueba con 3.14, pero `requirements.txt` solo exige 3.12+. No se probó la instalación en limpio.
 - **Qué hacer con `.devcontainer/` y `.vscode/`** (vacíos).
-- **Estado real de pruebas:** `python -m pytest --collect-only -q` con el `.venv` del proyecto recoge **17 tests** (3 archivos en `tests/`). No se ejecutaron `pytest`, `ruff` ni `_check_fixes.py`; que la suite esté verde no está verificado.
+- **Pruebas:** `python -m pytest -q tests` recoge **26 tests** (5 archivos en `tests/`), todos en verde al 2026-12-22.

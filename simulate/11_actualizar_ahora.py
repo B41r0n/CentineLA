@@ -10,22 +10,24 @@ Flujo:
    timestamp del proxy menos 72 h.
 2. Consulta Socrata (s54a-sgyg) solo el rango [último_ts, ahora] en hora de Colombia
 3. Append al CSV sin duplicar por (fechaobservacion, codigoestacion, codigosensor)
-4. Ejecuta pipeline: 04_scs_cn_proxy.py -> 06_etl_features.py -> 09_gateway_simulado.py,
-   fusionando el proxy nuevo con el anterior para no perder el histórico
+4. Ejecuta pipeline: 04_scs_cn_proxy.py -> 06_etl_features.py -> 09_gateway_simulado.py
+   (04 fusiona con el proxy anterior para no perder el histórico)
 5. Regenera data/processed/centinela.db (tabla lecturas) desde log_gateway_simulado.csv.
    Es una copia de respaldo para consultas externas: el dashboard lee los CSV.
 6. _asegurar_db_sembrada() crea la BD si no existe; la llama el dashboard al iniciar
    (importar este módulo no tiene efectos secundarios)
 
 Si cualquier paso falla (incluida la validación batch vs streaming de 09, que sale
-con código != 0), se devuelve ok=False y el log anterior se conserva.
+con código != 0), se devuelve ok=False y proxy, dataset y log quedan como estaban.
 """
 
 import importlib.util
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -41,20 +43,18 @@ _pull_spec = importlib.util.spec_from_file_location("pull_historico", _PULL_HIST
 _pull_mod = importlib.util.module_from_spec(_pull_spec)
 _pull_spec.loader.exec_module(_pull_mod)
 
-CAMPOS_CODIGO_POSIBLES = _pull_mod.CAMPOS_CODIGO_POSIBLES
 DATASET_HISTORICO = _pull_mod.DATASET_HISTORICO
 candidatos_codigo = _pull_mod.candidatos_codigo
 detecta_campo_codigo = _pull_mod.detecta_campo_codigo
 inspecciona = _pull_mod.inspecciona
-normaliza_texto = _pull_mod.normaliza_texto
-obtener_meta_catalogo = _pull_mod.obtener_meta_catalogo
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_RAW_DIR = BASE_DIR / "data" / "raw"
 DATA_PROCESSED_DIR = BASE_DIR / "data" / "processed"
 DB_PATH = DATA_PROCESSED_DIR / "centinela.db"
 
-ESTACIONES_DEFAULT = ("0027015310", "0027015330")  # Metromedellin, Olaya Herrera
+ESTACIONES_ACTIVAS = {"0027015310": "Metromedellín", "0027015330": "Olaya Herrera"}
+ESTACIONES_DEFAULT = tuple(ESTACIONES_ACTIVAS)
 FECHA_INICIO_DEFAULT = "2026-09-30T18:00:00"  # último recurso si no hay CSV crudo ni proxy
 
 
@@ -181,29 +181,6 @@ def _consultar_paginado(client, dataset_id: str, where: str, page_size: int = 50
     return resultados
 
 
-def _fusionar_proxy(proxy_old: pd.DataFrame, proxy_new: pd.DataFrame) -> pd.DataFrame:
-    """Fusiona proxy histórico (old) con el recién generado (new).
-    Si new es una regeneración completa (min muy antiguo), conserva old hasta
-    48 h antes de su máximo y usa new a partir de ahí. Si new es solo el slice
-    nuevo (caso producción con raw vacío), conserva old hasta 24 h después del
-    inicio de new."""
-    if proxy_old.empty:
-        return proxy_new.copy()
-    if proxy_new.empty:
-        return proxy_old.copy()
-
-    corte_nuevo = proxy_new["timestamp"].min() + timedelta(hours=24)
-    corte_viejo = proxy_old["timestamp"].max() - timedelta(hours=48)
-    corte = max(corte_nuevo, corte_viejo)
-
-    old_part = proxy_old[proxy_old["timestamp"] < corte].copy()
-    new_part = proxy_new[proxy_new["timestamp"] >= corte].copy()
-
-    merged = pd.concat([old_part, new_part], ignore_index=True)
-    merged = merged.sort_values("timestamp").drop_duplicates(subset=["timestamp"], keep="last")
-    return merged
-
-
 def _ejecutar_script(script_relativo: str) -> tuple[bool, str]:
     """Ejecuta un script del pipeline como subprocess.
     Devuelve (ok, output/error). El detalle completo va a stderr; al dashboard
@@ -231,6 +208,24 @@ def _ejecutar_script(script_relativo: str) -> tuple[bool, str]:
     except Exception as e:
         print(f"[actualizar_ahora] {script_relativo} error: {e}", file=sys.stderr)
         return False, f"El paso {Path(script_relativo).stem} no pudo ejecutarse"
+
+
+def _ejecutar_pipeline() -> str | None:
+    """Corre 04 -> 06 -> 09. Si un paso falla, restaura los archivos que lee el dashboard
+    y devuelve el mensaje de error; None si todo salió bien."""
+    with tempfile.TemporaryDirectory() as tmp:
+        respaldos = [
+            shutil.copy2(DATA_PROCESSED_DIR / nombre, tmp)
+            for nombre in ("proxy_q_la_honda.csv", "dataset_6h.csv", "log_gateway_simulado.csv")
+            if (DATA_PROCESSED_DIR / nombre).exists()
+        ]
+        for script in ("04_scs_cn_proxy", "06_etl_features", "09_gateway_simulado"):
+            ok, salida = _ejecutar_script(f"simulate/{script}.py")
+            if not ok:
+                for respaldo in respaldos:
+                    shutil.copy2(respaldo, DATA_PROCESSED_DIR)
+                return salida
+    return None
 
 
 def _regenerar_bd_sqlite() -> None:
@@ -336,44 +331,18 @@ def actualizar_ahora(estaciones: tuple[str, ...] = ESTACIONES_DEFAULT) -> dict[s
         except Exception as e:
             return _error(f"Error consultando estación {codigo}", f"Error consultando estación {codigo}: {e}")
 
-    # 5. Guardar proxy anterior en memoria antes de que 04 lo sobrescriba
-    PROXY_PATH = DATA_PROCESSED_DIR / "proxy_q_la_honda.csv"
-    proxy_old = pd.DataFrame()
-    if PROXY_PATH.exists():
-        try:
-            proxy_old = pd.read_csv(PROXY_PATH, parse_dates=["timestamp"])
-        except Exception:
-            proxy_old = pd.DataFrame()
+    # 5. Ejecutar pipeline en orden
+    error = _ejecutar_pipeline()
+    if error:
+        return {"ok": False, "error": error}
 
-    # 6. Ejecutar pipeline en orden
-    ok, out = _ejecutar_script("simulate/04_scs_cn_proxy.py")
-    if not ok:
-        return {"ok": False, "error": out}
-
-    # Fusionar proxy para no perder el histórico
-    if not proxy_old.empty and PROXY_PATH.exists():
-        try:
-            proxy_new = pd.read_csv(PROXY_PATH, parse_dates=["timestamp"])
-            proxy_merged = _fusionar_proxy(proxy_old, proxy_new)
-            proxy_merged.to_csv(PROXY_PATH, index=False)
-        except Exception as e:
-            return _error("Error fusionando proxy", f"Error fusionando proxy: {e}")
-
-    ok, out = _ejecutar_script("simulate/06_etl_features.py")
-    if not ok:
-        return {"ok": False, "error": out}
-
-    ok, out = _ejecutar_script("simulate/09_gateway_simulado.py")
-    if not ok:
-        return {"ok": False, "error": out}
-
-    # 7. Regenerar BD SQLite
+    # 6. Regenerar BD SQLite
     try:
         _regenerar_bd_sqlite()
     except Exception as e:
         return _error("Error regenerando la base de datos", f"Error regenerando BD SQLite: {e}")
 
-    # 8. Obtener última lectura del log regenerado
+    # 7. Obtener última lectura del log regenerado
     LOG_PATH = DATA_PROCESSED_DIR / "log_gateway_simulado.csv"
     ultima_lectura = ""
     try:

@@ -16,6 +16,7 @@ Requiere data/raw/historico_*.csv y data/raw/estaciones_candidatas.csv (no se
 versionan; se generan con scripts/01 y scripts/02). No escribe archivos.
 """
 
+import argparse
 import contextlib
 import importlib.util
 import io
@@ -23,7 +24,7 @@ import math
 from pathlib import Path
 
 import pandas as pd
-from cuenca_la_honda_params import CN
+from cuenca_la_honda_params import CN, IA_MM
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_RAW_DIR = BASE_DIR / "data" / "raw"
@@ -36,7 +37,6 @@ _proxy_mod = importlib.util.module_from_spec(_proxy_spec)
 _proxy_spec.loader.exec_module(_proxy_mod)
 
 FECHA_CORTE = pd.Timestamp("2026-09-30 23:00")
-IA_MM = 0.2 * (25400 / CN - 254)
 LAT_LA_HONDA, LON_LA_HONDA = 6.271, -75.564   # mismo punto que 01_buscar_estaciones.py
 
 ESTACIONES = {
@@ -85,6 +85,7 @@ def comparar_par(serie_a, serie_b):
 
 
 def main():
+    argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter).parse_args()
     catalogo = pd.read_csv(DATA_RAW_DIR / "estaciones_candidatas.csv", dtype={"codigo": str})
     catalogo["codigo"] = catalogo["codigo"].str.zfill(10)
     coords = catalogo.set_index("codigo")[["nombre", "lat", "lon"]]

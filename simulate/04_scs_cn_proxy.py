@@ -6,6 +6,10 @@ Fase 2, paso 3 - Proxy SCS-CN para La Honda.
 Lee los historico_*.csv de data/raw, inspecciona la serie cruda para decidir
 la agregacion, limpia por estacion, arma P_basin y calcula el proxy Q_scs.
 
+Si el proxy ya existe, se fusiona con él: data/raw puede tener solo los últimos días,
+y las horas que los crudos no cubren (o cubren con menos estaciones) se conservan.
+Para reconstruirlo desde cero, borrar antes el CSV de salida.
+
 Uso:
     python 04_scs_cn_proxy.py
 
@@ -13,22 +17,16 @@ Salida:
     ../data/processed/proxy_q_la_honda.csv
 """
 
+import argparse
 import os
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
-from cuenca_la_honda_params import CN
+from cuenca_la_honda_params import CN, IA_MM, S_MM, q_scs
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_RAW_DIR = BASE_DIR / "data" / "raw"
 DATA_PROCESSED_DIR = BASE_DIR / "data" / "processed"
-
-HISTORICO_FILES = [
-    DATA_RAW_DIR / "historico_0027015290.csv",
-    DATA_RAW_DIR / "historico_0027015310.csv",
-    DATA_RAW_DIR / "historico_0027015330.csv",
-]
 
 STATION_META = {
     "historico_0027015290.csv": {
@@ -48,6 +46,7 @@ STATION_META = {
         "sensor_qa": 257,
     },
 }
+HISTORICO_FILES = [DATA_RAW_DIR / nombre for nombre in STATION_META]
 
 SENSOR_CANDIDATES = ["codigosensor", "sensor", "id_sensor", "idsensor"]
 PRECIP_CANDIDATES = ["valorobservado", "precipitacion", "precip", "lluvia"]
@@ -122,20 +121,13 @@ def cargar_estacion(path):
     df = df.dropna(subset=[time_col])
 
     if meta.get("sensor_qa") is not None:
-        df_qa = df[df[sensor_col] == meta["sensor_qa"]].copy()
+        n_qa = int((df[sensor_col] == meta["sensor_qa"]).sum())
         print(
-            f"{meta['nombre']}: se aislan {len(df_qa)} filas del sensor QA {meta['sensor_qa']} "
+            f"{meta['nombre']}: se aislan {n_qa} filas del sensor QA {meta['sensor_qa']} "
             "para no usarlas en el proxy"
         )
-        df = df[df[sensor_col] == meta["sensor_principal"]].copy()
-        print(
-            f"{meta['nombre']}: usando solo sensor {meta['sensor_principal']} ({len(df)} filas)"
-        )
-    else:
-        df = df[df[sensor_col] == meta["sensor_principal"]].copy()
-        print(
-            f"{meta['nombre']}: usando solo sensor {meta['sensor_principal']} ({len(df)} filas)"
-        )
+    df = df[df[sensor_col] == meta["sensor_principal"]].copy()
+    print(f"{meta['nombre']}: usando solo sensor {meta['sensor_principal']} ({len(df)} filas)")
 
     df = df.drop_duplicates()
     serie = (
@@ -156,10 +148,7 @@ def cargar_estacion(path):
 
 def calcular_p_basin(series_map):
     df = pd.concat(series_map.values(), axis=1, join="outer")
-    min_ts = df.index.min()
-    max_ts = df.index.max()
-    full_index = pd.date_range(min_ts, max_ts, freq="1h")
-    df = df.reindex(full_index)
+    df = df.asfreq("1h")
     df.index.name = "timestamp"
 
     p_basin = df.mean(axis=1, skipna=True)
@@ -167,23 +156,31 @@ def calcular_p_basin(series_map):
     return df, p_basin, n_estaciones
 
 
+def fusionar_con_historico(p_basin, n_estaciones, path):
+    """Une la lluvia recién calculada con la del proxy guardado, hora por hora.
+
+    Gana la fila nueva si tiene al menos tantas estaciones como la guardada: así una
+    estación atrasada recupera sus horas y no se pierde lo que los crudos no traen.
+    """
+    if not path.exists():
+        return p_basin, n_estaciones
+
+    nuevo = pd.DataFrame({"P_basin": p_basin, "n_estaciones_disponibles": n_estaciones})
+    previo = pd.read_csv(path, usecols=["timestamp", *nuevo.columns], parse_dates=["timestamp"], index_col="timestamp")
+    n_previo = previo["n_estaciones_disponibles"].reindex(nuevo.index).fillna(0)
+    nuevo = nuevo[nuevo["n_estaciones_disponibles"] >= n_previo]
+
+    unido = pd.concat([previo[~previo.index.isin(nuevo.index)], nuevo]).sort_index().asfreq("1h")
+    print(f"Fusion con el proxy existente: {len(previo)} filas guardadas -> {len(unido)}")
+    return unido["P_basin"], unido["n_estaciones_disponibles"].fillna(0).astype(int)
+
+
 def calcular_proxy_scs_cn(p_basin):
     p_acc_24h = p_basin.rolling(window=24, min_periods=1).sum()
     validos = p_basin.notna().rolling(window=24, min_periods=1).sum()
     p_acc_24h = p_acc_24h.mask(validos < 12)
 
-    s = (25400 / CN) - 254
-    ia = 0.2 * s
-
-    q = pd.Series(np.nan, index=p_basin.index, name="Q_scs_proxy")
-    no_luvia = p_acc_24h.notna() & (p_acc_24h <= ia)
-    q.loc[no_luvia] = 0.0
-
-    lluvia = p_acc_24h.notna() & (p_acc_24h > ia)
-    exceso = p_acc_24h.loc[lluvia] - ia
-    q.loc[lluvia] = (exceso**2) / (exceso + s)
-
-    return p_acc_24h, q, s, ia
+    return p_acc_24h, q_scs(p_acc_24h)
 
 
 def verificar_salida(path_out):
@@ -215,6 +212,7 @@ def verificar_salida(path_out):
 
 
 def main():
+    argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter).parse_args()
     print("=== PASO 0 - Inspeccion ===")
     archivos_existentes = [p for p in HISTORICO_FILES if p.exists()]
     archivos_faltantes = [p for p in HISTORICO_FILES if not p.exists()]
@@ -237,13 +235,15 @@ def main():
     merged_hourly, p_basin, n_estaciones = calcular_p_basin(hourly_series)
     print(f"timestamp coverage: {merged_hourly.index.min()} -> {merged_hourly.index.max()}")
     print(f"filas horarias en union: {len(merged_hourly)}")
+    out_path = DATA_PROCESSED_DIR / "proxy_q_la_honda.csv"
+    p_basin, n_estaciones = fusionar_con_historico(p_basin, n_estaciones, out_path)
     print(f"P_basin NaN: {p_basin.isna().sum()}")
 
     print("\n=== PASO 3 - SCS-CN ===")
-    p_acc_24h, q, s, ia = calcular_proxy_scs_cn(p_basin)
+    p_acc_24h, q = calcular_proxy_scs_cn(p_basin)
     print(f"CN importado desde cuenca_la_honda_params.py: {CN}")
-    print(f"S = {s:.6f}")
-    print(f"Ia = {ia:.6f}")
+    print(f"S = {S_MM:.6f}")
+    print(f"Ia = {IA_MM:.6f}")
 
     print("\n=== PASO 4 - Guardar ===")
     salida = pd.DataFrame(
@@ -256,8 +256,10 @@ def main():
         }
     )
     os.makedirs(DATA_PROCESSED_DIR, exist_ok=True)
-    out_path = DATA_PROCESSED_DIR / "proxy_q_la_honda.csv"
-    salida.to_csv(out_path, index=False)
+    # Reemplazo atómico: si el proceso muere al escribir, el histórico queda intacto.
+    tmp_path = out_path.with_suffix(".tmp")
+    salida.to_csv(tmp_path, index=False)
+    os.replace(tmp_path, out_path)
     print(f"Guardado: {out_path}")
 
     verificar_salida(out_path)

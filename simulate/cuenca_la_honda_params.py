@@ -17,6 +17,8 @@ DATO DURO (oficial AMVA) vs SUPUESTO (mío, sin fuente oficial) — marcado
 explícitamente en cada constante. No mezclar sin revisar.
 """
 
+import numpy as np
+
 # ── DATO DURO (AMVA) ─────────────────────────────────────────────────────
 
 AREA_TOTAL_KM2 = 5.9          # área de la microcuenca completa
@@ -93,6 +95,16 @@ def calcular_cn_compuesto():
 
 
 CN = calcular_cn_compuesto()
+
+# Retención potencial máxima y abstracción inicial (mm) del método SCS-CN
+S_MM = (25400 / CN) - 254
+IA_MM = 0.2 * S_MM
+
+
+def q_scs(p_acc_24h):
+    """Escorrentía SCS-CN (mm) para la lluvia de 24 h. Escalar o Serie; NaN se propaga."""
+    exceso = np.maximum(p_acc_24h - IA_MM, 0.0)
+    return exceso**2 / (exceso + S_MM)
 
 
 if __name__ == "__main__":

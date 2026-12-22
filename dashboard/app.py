@@ -69,6 +69,7 @@ _params_spec = importlib.util.spec_from_file_location("cuenca_la_honda_params", 
 _params_mod = importlib.util.module_from_spec(_params_spec)
 _params_spec.loader.exec_module(_params_mod)
 CN = _params_mod.CN
+_q_scs = _params_mod.q_scs
 
 # Umbrales ternarios y regla de lluvia seca: única fuente compartida con 09 y 10
 _REGLAS_PATH = BASE_DIR / "simulate" / "reglas_alerta.py"
@@ -82,6 +83,10 @@ clasificar_estado = _reglas.clasificar_estado
 ajustar_proba = _reglas.ajustar_proba
 
 ZONA_HORARIA = "America/Bogota"
+
+# Con una lectura más vieja que esto, el semáforo ya no describe la situación actual.
+HORAS_DATOS_VIGENTES = 24
+COLOR_SIN_VIGENCIA = "#8b95a5"
 
 # ── tokens de diseño por estado (única fuente) ──
 # Código de colores del semáforo: verde / amarillo / rojo. "etiqueta" es lo que ve el
@@ -118,6 +123,9 @@ ESTADO_UI = {
         "accion": "Riesgo de creciente en las próximas 6 horas. Activar protocolo de la JAC.",
     },
 }
+
+
+_NIVELES = list(ESTADO_UI)  # de menor a mayor severidad
 
 
 # ── anclas geográficas de la quebrada (referencia visual aproximada, no GPS de campo) ─
@@ -235,9 +243,19 @@ def _fecha_es(ts, formato: str) -> str:
     return texto
 
 
+def _antiguedad_datos(ultima_ts: pd.Timestamp, ahora: pd.Timestamp | None = None) -> str:
+    """Hace cuánto fue la última lectura ('30 horas', '70 días'), o '' si sigue vigente."""
+    if ahora is None:
+        ahora = pd.Timestamp.now(tz=ZONA_HORARIA).tz_localize(None)
+    horas = (ahora - ultima_ts) / pd.Timedelta(hours=1)
+    if horas <= HORAS_DATOS_VIGENTES:
+        return ""
+    return f"{horas:.0f} horas" if horas < 48 else f"{horas // 24:.0f} días"
+
+
 def _compacto(html: str) -> str:
-    """Elimina las líneas en blanco de un bloque HTML."""
-    return "\n".join(linea for linea in html.split("\n") if linea.strip())
+    """Quita la sangría común y las líneas en blanco de un bloque HTML."""
+    return "\n".join(linea for linea in textwrap.dedent(html).splitlines() if linea.strip())
 
 
 # ── carga de datos con caché ──────────────────────────────────────────────────
@@ -424,7 +442,7 @@ def _leyenda_mapa_html(estado: str) -> str:
     return (
         '<div class="cl-leyenda" style="display:flex;gap:16px;font-size:12px;'
         'color:var(--cl-muted);margin-top:6px">'
-        + item(f"background:{color};border-radius:50%", "Nodo de monitoreo ilustrativo (color = estado actual)")
+        + item(f"background:{color};border-radius:50%", "Nodo de monitoreo ilustrativo (color = último estado calculado)")
         + item("background:#3498db;height:3px;border-radius:2px", "Recorrido de la quebrada (alto → bajo)")
         + "</div>"
     )
@@ -459,10 +477,18 @@ def _gauge_html(proba: float) -> str:
 """
 
 
-def _hero_html(estado: str, proba: float, ultima_ts_str: str) -> str:
-    """Hero card: título (banner), acción, probabilidad grande, gauge, caption."""
+def _hero_html(estado: str, proba: float, ultima_ts_str: str, antiguedad: str = "") -> str:
+    """Hero card: título (banner), acción, probabilidad grande, gauge, caption.
+    Con `antiguedad` (datos viejos) no presenta el estado como si fuera el actual."""
     ui = ESTADO_UI.get(estado, ESTADO_UI["NORMAL"])
     color_p = _color_proba(proba)
+    if antiguedad:
+        color_p = COLOR_SIN_VIGENCIA
+        ui = {
+            "color": COLOR_SIN_VIGENCIA,
+            "banner": "DATOS DESACTUALIZADOS",
+            "accion": f"La última lectura es de hace {antiguedad}: no indica si hay riesgo ahora.",
+        }
     return _compacto(f"""
 <div class="cl-hero" style="--c:{ui['color']}">
   <div class="title">{ui['banner']}</div>
@@ -514,21 +540,20 @@ def _tarjeta_html(icono: str, label: str, valor: str, unidad: str = "") -> str:
 """)
 
 
+def _nivel_max_por_dia(log: pd.DataFrame) -> pd.Series:
+    """Estado más severo de cada día, como índice de _NIVELES."""
+    return log["estado"].map(_NIVELES.index).groupby(log["timestamp"].dt.date).max()
+
+
 def _calendario_html(log: pd.DataFrame, n_dias: int = 90) -> str:
     ultima_fecha = log["timestamp"].dt.date.max()
     inicio = ultima_fecha - pd.Timedelta(days=n_dias - 1)
     rango = pd.date_range(inicio, ultima_fecha, freq="D")
 
-    # Estado máximo por día: 0=NORMAL, 1=PRECAUCIÓN, 2=ALERTA.
     # -1 = sin lecturas ese día (p. ej. menos de 2 estaciones): no es "sin riesgo".
-    estado_map = {"NORMAL": 0, "PRECAUCIÓN": 1, "ALERTA": 2}
-    estados = {0: "NORMAL", 1: "PRECAUCIÓN", 2: "ALERTA"}
-    colores = {-1: "#3a3f47", **{n: ESTADO_UI[e]["calendario"] for n, e in estados.items()}}
-    etiquetas = {-1: "Sin datos", **{n: ESTADO_UI[e]["etiqueta"] for n, e in estados.items()}}
-    dia_estado = (
-        log.groupby(log["timestamp"].dt.date)["estado"]
-        .apply(lambda s: max((estado_map.get(e, 0) for e in s), default=0))
-    )
+    colores = {-1: "#3a3f47", **{n: ESTADO_UI[e]["calendario"] for n, e in enumerate(_NIVELES)}}
+    etiquetas = {-1: "Sin datos", **{n: ESTADO_UI[e]["etiqueta"] for n, e in enumerate(_NIVELES)}}
+    dia_estado = _nivel_max_por_dia(log)
 
     celdas = []
     for dia in rango:
@@ -591,7 +616,7 @@ def _lluvia_acumulada(proxy: pd.DataFrame) -> tuple[float, float, float, str]:
     p = proxy.dropna(subset=["P_basin"])
 
     def _acum(delta: pd.Timedelta) -> float:
-        return float(p[p["timestamp"] >= ultima_ts - delta]["P_basin"].sum())
+        return float(p[p["timestamp"] > ultima_ts - delta]["P_basin"].sum())
 
     ult_24h = _acum(pd.Timedelta(hours=24))
     ult_7d = _acum(pd.Timedelta(days=7))
@@ -608,15 +633,17 @@ def vista_publica(log: pd.DataFrame, proxy: pd.DataFrame) -> None:
     proba_actual = float(ultima["proba_alerta"])
     ultima_ts_str = _fecha_es(ultima["timestamp"], "%d-%b-%Y %H:%M")
 
+    antiguedad = _antiguedad_datos(ultima["timestamp"])
+
     # 1. Fila de chips con datos reales (ancho completo)
     ult_24h, ult_7d, ult_30d, _ = _lluvia_acumulada(proxy)
     # Días con alerta en últimos 30 días
     corte_30d = ultima["timestamp"] - pd.Timedelta(days=30)
-    log_30d = log[log["timestamp"] >= corte_30d]
+    log_30d = log[log["timestamp"] > corte_30d]
     dias_alerta_30d = log_30d[log_30d["estado"] == "ALERTA"]["timestamp"].dt.date.nunique()
 
     chips = [
-        ("Estado", _pill(estado_actual)),
+        ("Último estado" if antiguedad else "Estado", _pill(estado_actual)),
         ("Probabilidad", f"{proba_actual:.1%}"),
         ("Lluvia 24 h", f"{ult_24h:.1f} mm"),
         ("Última lectura", ultima_ts_str),
@@ -628,28 +655,24 @@ def vista_publica(log: pd.DataFrame, proxy: pd.DataFrame) -> None:
     col_izq, col_der = st.columns([1, 1])
 
     with col_izq, st.container(border=True, key="card-hero"):
-        st.markdown(_hero_html(estado_actual, proba_actual, ultima_ts_str), unsafe_allow_html=True)
+        st.markdown(_hero_html(estado_actual, proba_actual, ultima_ts_str, antiguedad), unsafe_allow_html=True)
 
     with col_der, st.container(border=True, key="card-alertas"):
         st.subheader("Últimos días con alertas")
         # Agrupar por fecha, tomar días con estado != NORMAL
-        estado_map = {"NORMAL": 0, "PRECAUCIÓN": 1, "ALERTA": 2}
-        dia_estado = (
-            log.groupby(log["timestamp"].dt.date)["estado"]
-            .apply(lambda s: max((estado_map.get(e, 0) for e in s), default=0))
-        )
+        dia_estado = _nivel_max_por_dia(log)
         dias_con_evento = [
             (d, e) for d, e in dia_estado.items() if e != 0
         ]
         dias_con_evento.sort(reverse=True)
         if dias_con_evento:
             items_html = []
+            proba_max_dia = log.groupby(log["timestamp"].dt.date)["proba_alerta"].max()
             for d, nivel in dias_con_evento[:6]:
-                est = {0: "NORMAL", 1: "PRECAUCIÓN", 2: "ALERTA"}[nivel]
+                est = _NIVELES[nivel]
                 ui = ESTADO_UI[est]
                 # probabilidad máxima del día
-                mask_dia = log["timestamp"].dt.date == d
-                proba_max = float(log[mask_dia]["proba_alerta"].max())
+                proba_max = float(proba_max_dia[d])
                 fecha_str = _fecha_es(d, "%d-%b")
                 items_html.append(f"""
 <div class="cl-item">
@@ -783,8 +806,12 @@ def _grafico_historico(log: pd.DataFrame, proxy: pd.DataFrame) -> None:
                 mode="markers", name=ESTADO_UI["ALERTA"]["etiqueta"],
                 marker=dict(color=ESTADO_UI["ALERTA"]["color"], size=6, symbol="x"), yaxis="y2",
             ))
-            for ts in alertas["timestamp"].iloc[::max(1, len(alertas) // 200)]:
-                fig.add_vline(x=ts, line=dict(color="rgba(231,76,60,.5)", width=0.6, dash="dot"), opacity=0.3)
+            # Todas en una sola llamada: add_vline revalida las anteriores y tardaba segundos.
+            fig.update_layout(shapes=[
+                dict(type="line", x0=ts, x1=ts, y0=0, y1=1, xref="x", yref="y domain",
+                     line=dict(color="rgba(231,76,60,.5)", width=0.6, dash="dot"), opacity=0.3)
+                for ts in alertas["timestamp"].iloc[::max(1, len(alertas) // 200)]
+            ])
 
         fig.update_layout(
             title=dict(
@@ -1007,16 +1034,6 @@ _ESCENARIOS = {
 }
 
 
-def _q_scs(p_acc_24h: float) -> float:
-    """Escorrentía SCS-CN (mm) para un acumulado de 24 h, igual que 04_scs_cn_proxy.py."""
-    s = (25400 / CN) - 254
-    ia = 0.2 * s
-    if p_acc_24h <= ia:
-        return 0.0
-    exceso = p_acc_24h - ia
-    return exceso**2 / (exceso + s)
-
-
 def features_simulador(valores: dict, ahora: pd.Timestamp) -> tuple[dict, bool]:
     """Convierte los controles del simulador en las 18 features del modelo.
 
@@ -1067,9 +1084,9 @@ _GUIA_STATS = [
     {"valor": "6 h", "etiqueta": "anticipación"},
     {"valor": "2", "etiqueta": "estaciones IDEAM activas"},
     {"valor": "44,372", "etiqueta": "horas útiles (2016 – 30-sep-2026)"},
-    {"valor": "71.7%", "etiqueta": "detección en amarillo"},
-    {"valor": "86.8%", "etiqueta": "precisión en rojo"},
-    {"valor": "18", "etiqueta": "variables del modelo"},
+    {"valor": f"{RECALL_PRECAUCION:.1%}", "etiqueta": "detección en amarillo"},
+    {"valor": f"{PRECISION_ALERTA:.1%}", "etiqueta": "precisión en rojo"},
+    {"valor": str(len(FEATURE_COLS)), "etiqueta": "variables del modelo"},
 ]
 
 _GUIA_PIPELINE = [
@@ -1309,11 +1326,7 @@ def _simulador_modelo(modelo) -> None:
 
 
 
-def _guia_block(html: str) -> str:
-    return "\n".join(line for line in textwrap.dedent(html).splitlines() if line.strip())
-
-
-_GUIA_CSS = _guia_block("""
+_GUIA_CSS = _compacto("""
 <style>
 .cl-guia {
   color:#e8ecf1;
@@ -1413,7 +1426,7 @@ def _guia_estructura_html() -> str:
         ok = n["estado"] == "Operando hoy"
         badge_cls = "cl-guia-badge-ok" if ok else "cl-guia-badge-next"
         pulse = '<span class="cl-guia-pulse"></span>' if ok else ""
-        pipeline_parts.append(_guia_block(f"""
+        pipeline_parts.append(_compacto(f"""
         <div class="cl-guia-node">
           <div class="cl-guia-node-num">{n['num']}</div>
           <div class="cl-guia-node-icon">{n['icono']}</div>
@@ -1426,7 +1439,7 @@ def _guia_estructura_html() -> str:
             pipeline_parts.append('<div class="cl-guia-conn"></div>')
     pipeline = "".join(pipeline_parts)
     vistas = "".join(
-        _guia_block(f"""
+        _compacto(f"""
         <div class="cl-guia-card">
           <h4>{v['titulo']}</h4>
           <ul>
@@ -1437,7 +1450,7 @@ def _guia_estructura_html() -> str:
         for v in _GUIA_VISTAS
     )
     chips = "".join(f'<span class="cl-guia-chip">{c}</span>' for c in _GUIA_TECH_CHIPS)
-    return _guia_block(f"""
+    return _compacto(f"""
     <div class="cl-guia">
       <div class="cl-guia-hero">
         <img src="data:image/svg+xml;base64,{_LOGO_B64}" alt="CentineLA logo">
@@ -1480,7 +1493,7 @@ def _guia_faq_html() -> str:
         if item["cat"] != current_cat:
             current_cat = item["cat"]
             sections.append(f'<div class="cl-guia-cat-chip">{current_cat}</div>')
-        sections.append(_guia_block(f"""
+        sections.append(_compacto(f"""
         <details class="faq">
           <summary><span>{item['q']}</span></summary>
           <div class="faq-simple">{item['simple']}</div>
@@ -1491,7 +1504,7 @@ def _guia_faq_html() -> str:
         </details>
         """))
     secciones_html = "\n".join(sections)
-    return _guia_block(f"""
+    return _compacto(f"""
     <div class="cl-guia">
       {secciones_html}
     </div>
@@ -1512,9 +1525,7 @@ def dialog_guia() -> None:
 
 CSS_GLOBAL = """
 <style>
-:root{--cl-bg:#0b0d11;--cl-card:#13171d;--cl-border:rgba(255,255,255,.08);
---cl-text:#e8ecf1;--cl-muted:#8b95a5;--cl-accent:#3498db;
---cl-ok:#2ecc71;--cl-warn:#f1c40f;--cl-danger:#e74c3c}
+:root{--cl-card:#13171d;--cl-border:rgba(255,255,255,.08);--cl-muted:#8b95a5}
 [data-testid="stMainBlockContainer"]{padding-top:4rem;max-width:1400px}
 [data-testid="stSidebarUserContent"]{padding-top:.25rem;overflow:visible}
 [data-testid="stSidebarHeader"]{padding-bottom:0}
@@ -1609,8 +1620,13 @@ def _badge_fijo(texto: str, bg: str, color: str) -> str:
     )
 
 
-def render_header(estado: str, ultima_lectura: str) -> None:
+def render_header(estado: str, ultima_lectura: str, antiguedad: str = "") -> None:
     """Renderiza el header con logo, título, subtítulos y badges (pills)."""
+    badge = (
+        _badge_fijo("Prototipo activo · Datos desactualizados", "rgba(255,255,255,.06)", COLOR_SIN_VIGENCIA)
+        if antiguedad
+        else _badge_estado(estado)
+    )
     st.markdown(
         f"""
 <div class="cl-header-main" style="display:flex;flex-direction:column;gap:6px;margin-bottom:8px;overflow:visible">
@@ -1624,7 +1640,7 @@ def render_header(estado: str, ultima_lectura: str) -> None:
   <div style="font-size:16px;font-weight:500">Sistema integrado de vigilancia comunitaria</div>
   <div style="font-size:14px;color:var(--cl-muted)">Quebrada La Honda · Comuna 4 · Medellín</div>
   <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:4px">
-    {_badge_estado(estado)}
+    {badge}
     {_badge_fijo("Territorio INN 2026 · Reto #7", "rgba(52,152,219,.14)", "#6cb4ee")}
     {_badge_fijo(f"Datos al {ultima_lectura}", "rgba(255,255,255,.06)", "var(--cl-muted)")}
   </div>
@@ -1679,7 +1695,13 @@ def main() -> None:
     ultima = log.iloc[-1]
     estado_actual = str(ultima["estado"])
     ultima_fecha_str = _fecha_es(ultima["timestamp"], "%d-%b-%Y")
-    render_header(estado_actual, ultima_fecha_str)
+    antiguedad = _antiguedad_datos(ultima["timestamp"])
+    render_header(estado_actual, ultima_fecha_str, antiguedad)
+    if antiguedad:
+        st.warning(
+            f"Datos desactualizados: la última lectura es de hace {antiguedad}. El tablero no indica "
+            "si hay riesgo ahora. Usa **Actualizar ahora** en la barra lateral."
+        )
 
     # Apartado "¿De qué trata CentineLA?" — visible en ambas vistas
     with st.expander("¿De qué trata CentineLA?", expanded=True):
@@ -1732,7 +1754,7 @@ def main() -> None:
         format_func=lambda x: "🏘️ Vista pública" if x == "Vista Pública" else "🛠️ Vista operador (JAC)",
     )
     st.sidebar.caption(f"Última lectura: {ultima['timestamp']}")
-    st.sidebar.caption(f"Estado: {ESTADO_UI[estado_actual]['etiqueta']}")
+    st.sidebar.caption(f"Último estado: {ESTADO_UI[estado_actual]['etiqueta']}")
     st.sidebar.caption("CentineLA — Bairon Nicolás Calle Rivera · ITM · Territorio INN 2026")
 
     # Botón guía del proyecto en sidebar
@@ -1766,12 +1788,8 @@ def main() -> None:
                     ok = True
                     total_nuevas = sum(resultado["filas_nuevas_por_estacion"].values())
                     ultimas_est = resultado.get("ultima_lectura_por_estacion", {})
-                    nombres_est = {
-                        "0027015310": "Metromedellín",
-                        "0027015330": "Olaya Herrera",
-                    }
                     partes = []
-                    for cod, nombre in nombres_est.items():
+                    for cod, nombre in _act_mod.ESTACIONES_ACTIVAS.items():
                         ts = ultimas_est.get(cod, "")
                         if ts:
                             partes.append(f"{nombre} hasta {ts}")
