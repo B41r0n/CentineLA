@@ -270,4 +270,4 @@ Base de datos y superusuario: no aplica (sin BD servidor, sin autenticación de 
 - **Puerto local del dashboard:** confirmado que no se fija en el proyecto (`.streamlit/config.toml` sin `[server]`); aplica el predeterminado de Streamlit, 8501.
 - **Versión de Python en uso:** el README dice que se prueba con 3.14, pero `requirements.txt` solo exige 3.12+. No se probó la instalación en limpio.
 - **Qué hacer con `.devcontainer/` y `.vscode/`** (vacíos).
-- **Pruebas:** `python -m pytest -q tests` recoge **26 tests** (5 archivos en `tests/`), todos en verde al 2026-12-22.
+- **Pruebas:** `python -m pytest -q tests` recoge **27 tests** (5 archivos en `tests/`), todos en verde al 2026-12-22.

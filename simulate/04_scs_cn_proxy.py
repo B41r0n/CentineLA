@@ -166,7 +166,10 @@ def fusionar_con_historico(p_basin, n_estaciones, path):
         return p_basin, n_estaciones
 
     nuevo = pd.DataFrame({"P_basin": p_basin, "n_estaciones_disponibles": n_estaciones})
-    previo = pd.read_csv(path, usecols=["timestamp", *nuevo.columns], parse_dates=["timestamp"], index_col="timestamp")
+    previo = pd.read_csv(
+        path, usecols=["timestamp", *nuevo.columns], parse_dates=["timestamp"], index_col="timestamp",
+        float_precision="round_trip",  # sin esto, cada corrida altera el último decimal del histórico
+    )
     n_previo = previo["n_estaciones_disponibles"].reindex(nuevo.index).fillna(0)
     nuevo = nuevo[nuevo["n_estaciones_disponibles"] >= n_previo]
 

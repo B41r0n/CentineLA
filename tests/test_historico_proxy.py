@@ -84,6 +84,24 @@ def test_no_reemplaza_horas_que_tenian_mas_estaciones(p04):
     pd.testing.assert_frame_equal(_correr(p04), antes)
 
 
+def test_volver_a_correr_no_cambia_ni_un_decimal(p04):
+    # Si no, cada actualización reescribe miles de líneas del CSV versionado solo por redondeo.
+    for i, codigo in enumerate((METRO, OLAYA)):
+        ts = pd.date_range("2026-01-01", periods=2000, freq="1h")
+        mm = [((k * 7 + i) % 97) / 30 for k in range(len(ts))]
+        pd.DataFrame(
+            {"fechaobservacion": ts, "codigoestacion": codigo, "codigosensor": 240, "valorobservado": mm}
+        ).to_csv(p04.DATA_RAW_DIR / f"historico_{codigo}.csv", index=False)
+    salida = p04.DATA_PROCESSED_DIR / "proxy_q_la_honda.csv"
+    _correr(p04)
+    antes = salida.read_bytes()
+    for codigo in (METRO, OLAYA):
+        _crudo(p04, codigo, "2026-03-25", "2026-03-25 07:00", mm=0.0)  # crudos parciales, dentro de la serie
+    p04.HISTORICO_FILES = p04.HISTORICO_FILES[1:2]  # una sola estación: no reemplaza nada
+    _correr(p04)
+    assert salida.read_bytes() == antes
+
+
 @pytest.mark.parametrize("falla", ["04_scs_cn_proxy", "06_etl_features", "09_gateway_simulado"])
 def test_si_falla_un_paso_los_datos_quedan_como_estaban(tmp_path, monkeypatch, falla):
     act = _cargar("11_actualizar_ahora")
