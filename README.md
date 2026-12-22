@@ -84,7 +84,7 @@ CentineLA/
 ├── requirements-dev.txt                    # Herramientas de desarrollo: pytest, ruff
 ├── ruff.toml                               # Reglas de lint del proyecto (python -m ruff check .)
 ├── LICENSE                                 # Licencia AGPL-3.0
-├── CENTINELA_CONTEXTO_TECNICO.md           # Contexto interno para asistentes de código
+├── CENTINELA_CONTEXTO_TECNICO.md           # Contexto interno del proyecto
 │
 ├── scripts/
 │   ├── 01_buscar_estaciones.py             # Filtra catálogo IDEAM por Valle de Aburrá y rankea por distancia a La Honda

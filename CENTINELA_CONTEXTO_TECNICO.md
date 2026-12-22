@@ -1,6 +1,6 @@
-# CentineLA — Contexto técnico para asistente de código
+# CentineLA — Contexto técnico
 
-Sistema de alerta temprana de crecientes súbitas, Quebrada La Honda, Comuna 4 Aranjuez, Medellín. Proyecto individual de Bairon Calle Rivera (ITM, Territorio INN 2026). Este doc es contexto de grounding para Copilot/asistente — no es el documento de entrega del proyecto.
+Sistema de alerta temprana de crecientes súbitas, Quebrada La Honda, Comuna 4 Aranjuez, Medellín. Proyecto individual de Bairon Calle Rivera (ITM, Territorio INN 2026). Este doc es contexto de grounding — no es el documento de entrega del proyecto.
 
 ## Estado actual — Fase 1 CERRADA
 
